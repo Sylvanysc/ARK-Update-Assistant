@@ -621,3 +621,129 @@ dialog label input {
     flex-wrap: wrap;
   }
 }
+#notice {
+  width: min(570px, 94vw);
+  padding: 24px 26px;
+  max-height: 96dvh;
+}
+#noticeTitle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 21px;
+}
+#notice small {
+  color: #57776f;
+  font-weight: 600;
+}
+#reading {
+  max-height: min(355px, 46vh);
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  scrollbar-color: #779c93 #eaf0ee;
+  border: 1px solid #dce7e3;
+  border-radius: 12px;
+  background: #f7faf9;
+  padding: 14px 18px;
+  overflow-wrap: anywhere;
+}
+#reading:focus {
+  outline: 2px solid #accfc5;
+  outline-offset: 1px;
+}
+#reading h3 {
+  margin: 18px 0 7px;
+  font-size: 15px;
+  color: var(--teal);
+}
+#reading h3:first-child {
+  margin-top: 0;
+}
+#reading p {
+  margin: 5px 0 10px;
+  line-height: 1.75;
+}
+#reading strong {
+  color: #724618;
+}
+#readProgress {
+  display: block;
+  accent-color: var(--teal);
+  width: 100%;
+  height: 6px;
+  margin-top: 14px;
+}
+#readHint {
+  font-size: 13px;
+  margin: 6px 0 15px;
+  color: var(--sub);
+}
+.noticeActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.noticeActions button {
+  padding: 10px 16px;
+}
+#exitNotice {
+  margin-right: auto;
+  font-weight: 400;
+  color: var(--sub);
+}
+#understood {
+  background: var(--teal);
+  color: white;
+}
+#understood:hover {
+  background: #005449;
+}
+#dismiss {
+  color: #056c5d;
+  background: #d8f3e9;
+  box-shadow: inset 0 0 0 1px #95cab8;
+}
+#dismiss:disabled {
+  color: #879591;
+  background: #edf1ef;
+  box-shadow: none;
+  opacity: 1;
+  cursor: not-allowed;
+}
+#dismiss:hover:enabled {
+  background: #beeadc;
+}
+#forget {
+  margin-right: 12px;
+  padding: 3px 9px;
+  color: var(--teal);
+  background: #e7f5f0;
+}
+#warning {
+  background: #fff2da;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  color: #805211;
+}
+.saveChoice {
+  background: #e4f5ee;
+  color: #146450;
+}
+@media (max-width: 510px), (max-height: 520px) {
+  #notice {
+    padding: 16px;
+  }
+  .noticeActions {
+    gap: 6px;
+  }
+  .noticeActions button {
+    font-size: 13px;
+    padding: 9px 7px;
+  }
+  #reading {
+    max-height: min(46vh, max(80px, calc(96dvh - 198px)));
+    padding: 12px;
+  }
+}

@@ -37,7 +37,7 @@ test('missing installation, authorization cancellation and cleanup', async (t) =
   const { create } = require('../src/controller'),
     net = require('../src/connection');
   const g = { ...fixture(t), ...L.parse(raw), free: 10 * 1024 ** 3, text: raw };
-  const c = create(),
+  const c = create(require('../src/profile').profile(g.root)),
     wait = async () => {
       for (let i = 0; c.state.busy && i < 100; i++)
         await new Promise((resolve) => setTimeout(resolve, 10));
@@ -65,6 +65,8 @@ test('missing installation, authorization cancellation and cleanup', async (t) =
   c.action('scan');
   await wait();
   assert.equal(c.state.phase, 'ready');
+  assert.throws(() => c.action('start-remember'), /安全声明/);
+  c.action('notice-once');
   c.action('start');
   assert.equal(c.state.phase, 'auth');
   assert.equal(c.state.qr, 'mock-qr');

@@ -11,6 +11,7 @@ async function test() {
   fs.copyFileSync(path.resolve('dist/ARK-Update-Assistant.exe'), exe);
   const child = spawn(exe, ['--no-browser'], {
     cwd: dir,
+    env: { ...process.env, LOCALAPPDATA: dir },
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -36,6 +37,9 @@ async function test() {
     } while (data.phase === 'scan');
     console.log('Standalone scan', data.phase, 'depots', data.install?.depots.length);
     assert(['current', 'ready', 'missing', 'blocked'].includes(data.phase));
+    assert(data.noticeRequired && !data.saved);
+    const ack = await fetch(origin + '/action', { method: 'POST', headers, body: 'notice-once' });
+    assert.equal((await ack.json()).noticeRequired, false);
     const off = await fetch(origin + '/action', { method: 'POST', headers, body: 'quit' });
     assert(off.ok);
     if (child.exitCode === null) await once(child, 'exit');

@@ -25,6 +25,7 @@
       </nav>
     </header>
     <main>
+      <div id="warning" role="alert" hidden></div>
       <div id="banner" hidden>
         演示模式 · 使用示例数据，不会登录、下载或修改文件。 <button id="leave">返回真实状态 →</button>
       </div>
@@ -41,7 +42,8 @@
       </div>
       <div class="strip">
         <div><i id="dot"></i><span id="steam"></span></div>
-        <span id="auth"></span><span id="version"></span><span id="disk"></span>
+        <span id="auth"></span><button id="forget" hidden>忘记登录</button><span id="version"></span
+        ><span id="disk"></span>
       </div>
       <section class="columns">
         <div class="card">
@@ -96,10 +98,65 @@
         <div class="empty" hidden id="empty"></div>
       </div>
       <footer>
-        <span>ARK Update Assistant · 0.1.0 Preview 1</span><span>非官方工具 · 仅在本机运行</span
+        <span>ARK Update Assistant · 0.2.0 Preview 1</span><button id="review">安全声明</button
         ><button id="quit">退出助手</button>
       </footer>
     </main>
+    <dialog id="notice" aria-labelledby="noticeTitle">
+      <div class="heading">
+        <h2 id="noticeTitle">
+          <svg width="26" height="28" viewBox="0 0 24 26" aria-hidden="true">
+            <path fill="#087968" d="M12 1 22 5V12Q22 20 12 25Q2 20 2 12V5Z" />
+            <path d="m7 12 3 3 7-7" stroke="#fff" stroke-width="2" fill="none" /></svg
+          >安全声明
+        </h2>
+        <small>非官方预览版</small>
+      </div>
+      <div id="reading" tabindex="0" role="region" aria-label="安全声明正文，可向下滚动" autofocus>
+        <h3>01　令牌与隐私</h3>
+        <p>
+          本助手不会窃取 Steam 令牌，也不会把令牌上传给开发者或其他第三方。助手不会读取 Steam
+          客户端保存的登录凭据。登录、授权和下载需要与 Steam 及其内容服务通信。
+        </p>
+        <p>
+          助手保存的授权、偏好、补丁缓存和备份都只存放在本机。助手不上传存档或活动记录。请勿分享二维码、验证码、控制台链接或授权文件。
+        </p>
+        <h3>02　记住登录</h3>
+        <p>
+          勾选后，扫码登录成功时，助手用 Windows
+          当前用户的密钥加密保存自己的授权。下次确认更新时会自动登录。授权过期、被撤销或 Steam
+          要求验证时，可能需要重新扫码。
+        </p>
+        <p>
+          能以同一 Windows
+          用户身份运行的程序也可能使用该授权。请勿在公用电脑上勾选。选择「忘记登录」可删除本机副本，不能撤销
+          Steam 端的会话。若手机提示异常，请取消登录。
+        </p>
+        <h3>03　请先备份存档</h3>
+        <p>
+          建议先退出游戏，将游戏目录中的
+          <strong>ShooterGame\Saved</strong>
+          整个复制到其他位置，并确认备份可以读取。助手只备份安装记录和差分标记，不会自动备份存档或整套游戏。
+        </p>
+        <h3>04　使用风险与责任</h3>
+        <p>
+          这是独立开发的非官方工具。原地更新会直接改写游戏文件，可能因断电、中断、版本变更或软件错误导致文件损坏、数据丢失、重新下载或账号验证。写入期间请保持供电，勿关闭控制台或启动
+          Steam 和游戏。
+        </p>
+        <p>
+          <strong
+            >请自行决定是否使用。在适用法律允许的范围内，使用本助手可能产生的全部风险和后果由使用者自行承担。</strong
+          >若不接受，请退出助手。
+        </p>
+      </div>
+      <progress id="readProgress" max="100" value="0" aria-label="阅读进度"></progress>
+      <div id="readHint" role="status"></div>
+      <div class="noticeActions">
+        <button id="exitNotice">退出助手</button>
+        <button id="dismiss" disabled>不再显示</button>
+        <button id="understood">我已了解</button>
+      </div>
+    </dialog>
     <dialog id="modal">
       <div class="heading">
         <h2 id="modalTitle"></h2>

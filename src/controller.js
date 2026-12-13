@@ -6,8 +6,19 @@ const L = require('./local'),
   E = require('./engine'),
   net = require('./connection');
 const { check } = L;
-function create() {
-  const s = { phase: 'scan', log: [], time: 0, authorized: false, steam: {}, busy: false };
+function create(profile = require('./profile').profile()) {
+  const s = {
+    phase: 'scan',
+    log: [],
+    time: 0,
+    authorized: false,
+    steam: {},
+    busy: false,
+    saved: profile.saved(),
+    noticeHidden: profile.dismissed(),
+    alert: '',
+  };
+  s.noticeRequired = !s.noticeHidden;
   let g, plan, ctx;
   function log(text) {
     s.log.unshift({ at: new Date().toLocaleTimeString('zh-CN', { hour12: false }), text });
@@ -29,6 +40,7 @@ function create() {
   }
   function scan() {
     reset();
+    s.saved = profile.saved();
     s.install = null;
     s.totals = null;
     s.recovery = false;
@@ -89,7 +101,8 @@ function create() {
       }
     };
   }
-  async function update() {
+  async function update(remember) {
+    s.alert = '';
     const { jobs, totals } = plan;
     s.steam = L.client();
     if (s.steam.game || s.steam.steam) {
@@ -124,10 +137,26 @@ function create() {
         '上次计划与当前版本不一致，请用 Steam 修复',
       );
       E.validateSource(g, jobs, s.recovery);
-      phase('auth', '等待 Steam Guard 授权，登录仅在本次任务有效。');
-      const client = await net.signIn(ctx, (qr) => {
-        s.qr = qr;
-      });
+      phase(
+        'auth',
+        remember && profile.saved() ? '正在使用助手保存的授权自动登录。' : '等待 Steam Guard 扫码授权。',
+      );
+      const client = await net.signIn(
+        ctx,
+        (qr) => {
+          s.qr = qr;
+        },
+        {
+          profile,
+          remember,
+          report(message, warn) {
+            s.saved = profile.saved();
+            if (warn) s.alert = message;
+            else if (s.phase === 'auth') s.message = message;
+            log(message);
+          },
+        },
+      );
       s.authorized = true;
       await gate();
       phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
@@ -177,9 +206,8 @@ function create() {
       s.paused = false;
       s.qr = null;
       s.authorized = false;
-      try {
-        ctx.client?.logOff();
-      } catch {}
+      net.logout(ctx);
+      s.saved = profile.saved();
       ctx = null;
       fs.unlinkSync(lock);
     }
@@ -199,6 +227,16 @@ function create() {
     }
   }
   function action(key) {
+    if (key === 'notice-once') {
+      s.noticeRequired = false;
+      return;
+    }
+    if (key === 'notice-hide' || key === 'notice-reset') {
+      profile.dismiss(key === 'notice-hide');
+      s.noticeHidden = profile.dismissed();
+      s.noticeRequired = false;
+      return;
+    }
     if (key === 'pause' && s.phase === 'download' && ctx) {
       ctx.paused = s.paused = !ctx.paused;
       log(s.paused ? '暂停派发新下载，等待在途数据块完成。' : '继续下载。');
@@ -210,6 +248,13 @@ function create() {
       return;
     }
     check(!s.busy, '有任务正在运行');
+    if (key === 'forget') {
+      profile.forget();
+      s.saved = profile.saved();
+      s.alert = '';
+      log('已移除本机保存的助手授权。');
+      return;
+    }
     if (key === 'scan') {
       phase('scan', '正在检查本机 Steam 库。');
       void task(async () => {
@@ -218,8 +263,9 @@ function create() {
       });
       return;
     }
-    if (key === 'start' && s.phase === 'ready' && plan) {
-      void task(update);
+    if ((key === 'start' || key === 'start-remember') && s.phase === 'ready' && plan) {
+      check(!s.noticeRequired, '请先阅读安全声明');
+      void task(() => update(key === 'start-remember'));
       return;
     }
     if (key === 'steam') {

@@ -1,0 +1,86 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { plain, folder, atomic, system, check } = require('./local');
+
+// Only the assistant's own QR grant is accepted. Neither secrets nor account IDs
+// are passed as arguments, environment variables, script text or temporary files.
+function dpapi(input, protect) {
+  const ps = system(path.join('WindowsPowerShell', 'v1.0', 'powershell'));
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    'Add-Type -AssemblyName System.Security',
+    '$buffer = [IO.MemoryStream]::new()',
+    '[Console]::OpenStandardInput().CopyTo($buffer)',
+    "$context = [Text.Encoding]::UTF8.GetBytes('ARK-Update-Assistant/session/v1')",
+    '$result = [Security.Cryptography.ProtectedData]::' +
+      (protect ? 'Protect' : 'Unprotect') +
+      '($buffer.ToArray(),$context,[Security.Cryptography.DataProtectionScope]::CurrentUser)',
+    '[Console]::OpenStandardOutput().Write($result,0,$result.Length)',
+  ].join(';');
+  const proc = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+    windowsHide: true,
+    input,
+    stdio: ['pipe', 'pipe', 'ignore'],
+    timeout: 12000,
+    maxBuffer: 65536,
+    cwd: path.dirname(ps),
+  });
+  check(proc.status === 0 && proc.stdout?.length, 'Windows 用户加密服务不可用');
+  return proc.stdout;
+}
+
+function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
+  const dir = base && path.isAbsolute(base) ? path.join(base, 'ARK-Update-Assistant') : null;
+  const session = dir && path.join(dir, 'session-v1.dpapi');
+  const notice = dir && path.join(dir, 'notice-v1.dismissed');
+  function store(file, buf) {
+    check(dir, '无法定位本地用户目录');
+    folder(dir);
+    if (fs.existsSync(file)) plain(file);
+    atomic(file, buf);
+  }
+  function remove(file) {
+    check(dir, '无法定位本地用户目录');
+    if (fs.existsSync(file)) {
+      plain(file);
+      fs.unlinkSync(file);
+    }
+  }
+  return {
+    saved: () => !!session && fs.existsSync(session),
+    dismissed: () => {
+      try {
+        return (
+          !!notice &&
+          fs.existsSync(notice) &&
+          plain(notice).size === 1 &&
+          fs.readFileSync(notice, 'utf8') === '1'
+        );
+      } catch {
+        return false;
+      }
+    },
+    dismiss: (value) => (value ? store(notice, '1') : remove(notice)),
+    forget: () => remove(session),
+    save(value) {
+      const data = Buffer.from(value, 'utf8');
+      try {
+        store(session, crypt(data, true));
+      } finally {
+        data.fill(0);
+      }
+    },
+    load() {
+      check(session && plain(session).size <= 65536, '授权文件异常');
+      const data = crypt(fs.readFileSync(session), false);
+      try {
+        return data.toString('utf8');
+      } finally {
+        data.fill(0);
+      }
+    },
+  };
+}
+module.exports = { profile };
