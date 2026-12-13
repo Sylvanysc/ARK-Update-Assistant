@@ -10,6 +10,7 @@ const sea = require('node:sea');
 const resources = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/island.svg': ['island.svg', 'image/svg+xml'],
 };
@@ -90,7 +91,9 @@ async function start() {
   server.on('close', () => process.exit(0));
   c.action('scan');
   console.log(
-    'ARK Update Assistant  |  Windows x64\nKeep this window open during updates. Do not share the local link.\n' +
+    (c.state.language === 'zh'
+      ? 'ARK 更新助手  |  Windows x64\n更新期间请保持窗口开启。请勿分享本机链接。\n'
+      : 'ARK Update Assistant  |  Windows x64\nKeep this window open during updates. Do not share the local link.\n') +
       url,
   );
   if (!process.argv.includes('--no-browser'))
@@ -100,12 +103,12 @@ async function start() {
     }).unref();
   process.on('SIGINT', () => {
     if (!c.state.busy) server.close();
-    else console.log('Update in progress. Use the local dashboard.');
+    else console.log(c.state.language === 'zh' ? '更新进行中，请在本机页面操作。' : 'Update in progress. Use the local dashboard.');
   });
 }
 if (sea.isSea() || require.main === module)
   start().catch(() => {
-    console.error('Local dashboard could not start.');
+    console.error('无法启动本机界面。 / Local dashboard could not start.');
     process.exitCode = 1;
   });
 module.exports = { open };

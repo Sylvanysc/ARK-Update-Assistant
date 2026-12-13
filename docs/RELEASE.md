@@ -1,21 +1,29 @@
-## Windows x64 免安装预览版
+## ARK 更新助手 · Windows x64 · 中英文双语预览版
 
-下载 **ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip**，核对 SHA256SUMS.txt 后解压，双击 **ARK-Update-Assistant.exe**。升级前请先退出旧程序。无需安装 Node.js，也无需复制授权文件。
+下载 **ARK-Update-Assistant-v0.4.0-preview.1-win-x64.zip**，对照 `SHA256SUMS.txt` 核验后解压。退出旧版再双击 `ARK-Update-Assistant.exe`。无需安装 Node.js 或迁移登录文件。
 
-### 网络与下载
+- 默认跟随 Windows 显示语言。中文系统显示简体中文，其他系统显示英语。
+- 启动安全声明和主界面右上角都可以手动切换语言。偏好只保存在当前 Windows 用户目录。可随时恢复跟随系统。
+- 安全声明、更新计划、进度、活动记录、网络设置、登录提示、控制台输入提示和反馈草稿均提供中英文。切换声明语言需重新滚动到底部。压缩包附带中英文快速指南。
 
-- 默认跟随系统代理，可在状态栏切换到直连或指定 HTTP / HTTPS 代理。仅影响本助手。配置不进入反馈草稿。
-- 登录、清单请求与数据块下载共用所选网络设置。每个内容库复用成功的 HTTPS 节点，临时网络故障时延迟切换，单块最多 5 轮。权限拒绝或限流会停止请求。
-- 暂不支持需要账号密码的代理、SOCKS 和仅通过 WPAD 自动发现的代理。请只使用可信的代理。
+**请先备份 `ShooterGame\Saved`。** 这是未签名的第三方预览版，只支持已排队、清单完整且仅修改已有文件的 Steam 公开分支更新。原地写入中断可能需要修复或重新下载。
 
-### 登录与反馈
+[中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.4.0-preview.1/README.md)
 
-- 可选扫码或在本机控制台输入账号密码。输入不显示，密码和验证码不保存。验证方式由 Steam 决定。记住登录仍为可选，使用 Windows 当前用户加密保存助手授权。
-- 页脚和错误提示均提供 GitHub 反馈入口。只预填版本、阶段与错误码，由用户自行审核提交。
-- 安全声明滚动到底后解锁确认按钮。演示模式可预览待更新、扫码、下载及校验过程，不发起真实登录。
+## English and Simplified Chinese · Windows x64 preview
 
-**先备份 ShooterGame\Saved。** 本程序是未签名的第三方预览软件。仅支持已排队、清单完整、只修改已有文件的 Steam 公开分支更新。写入中断可能需要 Steam 修复或重新下载。
+Download **ARK-Update-Assistant-v0.4.0-preview.1-win-x64.zip**, verify it against `SHA256SUMS.txt`, then extract it. Close the previous version before running `ARK-Update-Assistant.exe`. No Node.js installation or session migration is required.
 
-已通过 25 项测试、300 组随机调度、浏览器交互和免安装启动检查。使用本机测试代理验证了 HTTPS、WebSocket 和 CDN 请求，使用系统代理访问了 Steam 公开接口。未使用真实账号完成本版在线更新，未在真实 PAC 网络中验证。
+- The assistant follows the Windows display language at startup. Chinese locales use Simplified Chinese. All others use English.
+- Choose English, 简体中文 or System default in the safety notice or the top bar. The choice is saved for the current Windows user. Switching the notice language resets reading progress.
+- The dashboard, progress, activity log, network settings, sign-in prompts, console prompts and issue drafts support both languages. The ZIP includes two quick-start guides.
 
-[使用说明与限制](https://github.com/Sylvanysc/ARK-Update-Assistant#readme)
+**Back up `ShooterGame\Saved` first.** This unsigned community preview supports queued Steam public-branch updates with complete local manifests and changes to existing files only. An interrupted write may require repair or a new download.
+
+[English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.4.0-preview.1/README.en.md)
+
+### 验证范围 / Test coverage
+
+28 项自动化测试、300 组随机调度、双语浏览器交互、本机扫描及免安装程序重启测试已通过。本版本未使用真实 Steam 账号执行在线补丁更新。
+
+Passed 28 automated tests, 300 randomized scheduling cases, bilingual browser checks, a local scan and a portable restart test. No live Steam sign-in or online game patch was performed for this version.

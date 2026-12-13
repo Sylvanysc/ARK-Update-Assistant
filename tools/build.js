@@ -49,7 +49,7 @@ async function pack() {
   assert(!body.includes('/system.pem') && body.includes(pem.split('\n')[0].trim()));
   fs.writeFileSync('dist/inputs.json', JSON.stringify(Object.keys(result.metafile.inputs)));
   const assets = Object.fromEntries(
-    ['index.html', 'style.css', 'app.js', 'island.svg'].map((k) => [k, 'web/' + k]),
+    ['index.html', 'style.css', 'i18n.js', 'app.js', 'island.svg'].map((k) => [k, 'web/' + k]),
   );
   fs.writeFileSync(
     'dist/sea.json',

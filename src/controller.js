@@ -8,8 +8,12 @@ const L = require('./local'),
 const { check } = L;
 const { version, diagnostic } = require('./diagnostics');
 const network = require('./network');
-function create(profile = require('./profile').profile()) {
+const { windowsLanguage, resolveLanguage } = require('./language');
+function create(profile = require('./profile').profile(), locale = windowsLanguage()) {
+  const mode = profile.language();
   const s = {
+    languageMode: mode,
+    language: resolveLanguage(mode, locale),
     version,
     diagnostic: null,
     phase: 'scan',
@@ -149,7 +153,7 @@ function create(profile = require('./profile').profile()) {
       fs.unlinkSync(lock);
     }
     fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-    ctx = { cancel: false, paused: false };
+    ctx = { cancel: false, paused: false, get language() { return s.language; } };
     try {
       const record = E.buildRecord(g, jobs),
         marker = path.join(g.work, 'started.json');
@@ -259,6 +263,13 @@ function create(profile = require('./profile').profile()) {
     }
   }
   function action(key) {
+    if (['lang-system', 'lang-zh', 'lang-en'].includes(key)) {
+      const next = key.slice(5);
+      profile.saveLanguage(next);
+      s.languageMode = next;
+      s.language = resolveLanguage(next, locale);
+      return;
+    }
     if (key === 'notice-once') {
       s.noticeRequired = false;
       return;

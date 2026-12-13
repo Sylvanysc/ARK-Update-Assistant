@@ -3,10 +3,11 @@ const { createInterface } = require('node:readline');
 const { Writable } = require('node:stream');
 const { LoginSession, EAuthTokenPlatformType, EAuthSessionGuardType: Guard } = require('steam-session');
 const { check } = require('./local');
+const { translate } = require('../web/i18n');
 
 // One interactive sign-in at the local terminal. Never accept credentials from
 // browser requests, command-line arguments, environment variables or files.
-function prompt(label, signal, input = process.stdin, output = process.stdout) {
+function prompt(label, signal, input = process.stdin, output = process.stdout, language = 'zh') {
   check(input.isTTY && output.isTTY, '请双击助手程序，使用本机交互式控制台登录。');
   signal.throwIfAborted();
   const silent = new Writable({
@@ -15,7 +16,9 @@ function prompt(label, signal, input = process.stdin, output = process.stdout) {
     },
   });
   const rl = createInterface({ input, output: silent, terminal: true, historySize: 0 });
-  output.write('\nARK 更新助手  ·  ' + label + '（输入隐藏，按回车确认，Ctrl+C 取消）\n> ');
+  output.write(language === 'en'
+    ? '\nARK Update Assistant  ·  ' + translate(label, language) + ' (hidden input, Enter to confirm, Ctrl+C to cancel)\n> '
+    : '\nARK 更新助手  ·  ' + label + '（输入隐藏，按回车确认，Ctrl+C 取消）\n> ');
   return new Promise((resolve, reject) => {
     const cancel = () => reject(Error('已取消授权'));
     const stop = () => rl.close();
@@ -34,7 +37,7 @@ function prompt(label, signal, input = process.stdin, output = process.stdout) {
 }
 
 async function passwordLogin(ctx, report, options = {}) {
-  const ask = options.ask || prompt;
+  const ask = options.ask || ((label, signal) => prompt(label, signal, process.stdin, process.stdout, ctx.language));
   const session =
     options.session ||
     new LoginSession(EAuthTokenPlatformType.SteamClient, {

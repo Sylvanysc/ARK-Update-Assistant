@@ -36,6 +36,7 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
   const session = dir && path.join(dir, 'session-v1.dpapi');
   const notice = dir && path.join(dir, 'notice-v1.dismissed');
   const network = dir && path.join(dir, 'network-v1.json');
+  const language = dir && path.join(dir, 'language-v1.txt');
   function store(file, buf) {
     check(dir, '无法定位本地用户目录');
     folder(dir);
@@ -50,6 +51,22 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
     }
   }
   return {
+    language() {
+      try {
+        if (language && fs.existsSync(language) && plain(language).size === 2) {
+          const mode = fs.readFileSync(language, 'utf8');
+          if (mode === 'zh' || mode === 'en') return mode;
+        }
+      } catch {
+        // A corrupt or inaccessible preference must not prevent startup.
+      }
+      return 'system';
+    },
+    saveLanguage(mode) {
+      check(['system', 'zh', 'en'].includes(mode), 'Invalid language');
+      if (mode === 'system') remove(language);
+      else store(language, mode);
+    },
     network() {
       if (!network || !fs.existsSync(network)) return { mode: 'system', address: '' };
       check(plain(network).size < 1024, '网络设置文件异常。');

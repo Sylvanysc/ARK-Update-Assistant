@@ -7,7 +7,7 @@
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
   </head>
-  <body>
+  <body class="loading">
     <header>
       <nav>
         <div class="brand">
@@ -18,6 +18,7 @@
           >ARK 更新助手 <small>预览版</small>
         </div>
         <div class="actions">
+          <select id="language" aria-label="语言" class="language"></select>
           <button id="demo">体验演示</button
           ><button id="logs"><span class="terminal">›_</span> 活动记录</button
           ><button id="help" aria-label="帮助与隐私">?</button>
@@ -115,6 +116,7 @@
           >安全声明
         </h2>
         <small>非官方预览版</small>
+        <select id="noticeLanguage" aria-label="语言" class="language"></select>
       </div>
       <div id="reading" tabindex="0" role="region" aria-label="安全声明正文，可向下滚动" autofocus>
         <h3>01　令牌与隐私</h3>
@@ -173,6 +175,7 @@
       </div>
       <div id="content"></div>
     </dialog>
+    <script src="i18n.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

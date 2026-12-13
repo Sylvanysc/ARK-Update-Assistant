@@ -9,7 +9,7 @@ const fs = require('fs'),
     os = require('node:os');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ark-ui-'));
   const db = require('../src/profile').profile(base);
-  const c = create(db);
+  const c = create(db, 'zh-CN');
   fs.mkdirSync('dist', { recursive: true });
   c.action('scan');
   const { url, server } = await open(c);
@@ -27,6 +27,21 @@ const fs = require('fs'),
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(url);
+    await page.waitForSelector('#notice[open]');
+    assert.equal(await page.locator('#noticeLanguage').inputValue(), 'system');
+    await page.locator('#noticeLanguage').selectOption('en');
+    await page.locator('html[lang="en"]').waitFor();
+    assert.equal(await page.title(), 'ARK Update Assistant');
+    assert(await page.locator('#understood').isDisabled());
+    await page.locator('#reading').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForSelector('#understood:enabled');
+    await page.locator('#noticeLanguage').selectOption('zh');
+    await page.locator('html[lang="zh-CN"]').waitFor();
+    assert(await page.locator('#understood').isDisabled());
+    assert.equal(await page.locator('#reading').evaluate((el) => el.scrollTop), 0);
+    await page.locator('#noticeLanguage').selectOption('system');
+    await page.waitForFunction(() => document.getElementById('language').value === 'system');
+    assert.equal(db.language(), 'system');
     await page.waitForFunction(
       () => document.querySelector('#title').textContent !== '正在检测本机安装',
     );
@@ -195,6 +210,88 @@ const fs = require('fs'),
     await page.locator('#close').click();
     await page.locator('#feedback').click();
     await page.locator('.issueLink').waitFor();
+    await page.locator('#close').click();
+    await page.locator('#language').selectOption('en');
+    await page.waitForSelector('html[lang="en"]');
+    assert.equal(db.language(), 'en');
+    await page.reload();
+    await page.waitForSelector('html[lang="en"]');
+    assert.equal(await page.locator('#language').inputValue(), 'en');
+    assert(!c.state.noticeRequired);
+    await page.locator('#review').click();
+    const english = async (where = 'body') => {
+      const visible = await page.locator(where).innerText();
+      assert.doesNotMatch(visible.replaceAll('简体中文', ''), /\p{Script=Han}/u);
+    };
+    await page.waitForSelector('#notice[open]');
+    await english('#notice');
+    await notice.screenshot({ path: 'dist/notice-en.png' });
+    await page.setViewportSize({ width: 375, height: 760 });
+    assert(await notice.evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await reading.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForSelector('#understood:enabled');
+    await understood.click();
+    await notice.waitFor({ state: 'hidden' });
+    await page.locator('#reportError').click();
+    await english('#modal');
+    const englishIssue = new URL(await page.locator('.issueLink').getAttribute('href'));
+    assert(englishIssue.searchParams.get('body').includes('Steps to reproduce'));
+    assert(englishIssue.searchParams.get('title').includes('Download · HTTP 304'));
+    assert(!englishIssue.href.includes('private-test-data'));
+    await page.locator('#close').click();
+    await settings.click();
+    await page.getByRole('button', { name: 'Manual', exact: true }).click();
+    await english('#modal');
+    await page.locator('#close').click();
+    await page.locator('#demo').click();
+    await english();
+    assert.equal(await page.locator('#title').innerText(), 'Update available');
+    for (const width of [360, 390, 640, 768, 1024, 1360]) {
+      await page.setViewportSize({ width, height: 960 });
+      assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth), 'Overflow at ' + width);
+      if (width === 390) await page.screenshot({ path: 'dist/mobile-en.png', fullPage: true });
+    }
+    await page.screenshot({ path: 'docs/preview-en.png', fullPage: true });
+    await page.locator('#main').click();
+    await page.getByText('Account and password', { exact: true }).click();
+    await english('#modal');
+    assert(await page.locator('#content .cta').isDisabled());
+    await page.locator('#close').click();
+    await page.locator('#previewQr').click();
+    await english('#modal');
+    assert.equal(await page.locator('.qrCode img').count(), 0);
+    await page.getByText('Simulate approval').click();
+    await page.getByText('Pause demo', { exact: true }).click();
+    const progress = () => page.locator('#bars progress').first().evaluate((el) => el.value);
+    const paused = await progress();
+    assert(paused > 0);
+    await page.locator('#language').selectOption('system');
+    await page.getByText('继续演示', { exact: true }).waitFor();
+    assert.equal(await progress(), paused);
+    await page.locator('#language').selectOption('en');
+    await page.getByText('Resume demo', { exact: true }).waitFor();
+    assert.equal(await progress(), paused);
+    await page.locator('#logs').click();
+    await english('#modal');
+    await page.locator('#close').click();
+    await page.locator('#help').click();
+    await english('#modal');
+    await page.locator('#close').click();
+    await page.locator('#leave').click();
+    await english();
+    const fresh = await open(create(require('../src/profile').profile(path.join(base, 'fresh')), 'en-US'));
+    try {
+      const other = await browser.newPage({ locale: 'zh-CN', viewport: { width: 390, height: 800 } });
+      await other.goto(fresh.url);
+      await other.waitForSelector('#notice[open]', { timeout: 6500 });
+      assert.equal(await other.locator('#noticeLanguage').inputValue(), 'system');
+      assert.equal(await other.locator('html').getAttribute('lang'), 'en');
+      assert(await other.locator('#understood').isDisabled());
+      assert(await other.locator('#dismiss').isDisabled());
+      await other.close();
+    } finally {
+      fresh.server.close();
+    }
     assert.deepEqual(errors, []);
     console.log('Browser test OK');
   } finally {

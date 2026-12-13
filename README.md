@@ -2,13 +2,17 @@
 
 **简体中文** · [English](README.en.md)
 
-为 Windows x64 上的 Steam 版《方舟：生存飞升》准备的中文免安装工具。在游戏盘空间有限时，先看本次更新要下载多少、需要多少临时空间，再决定是否原地更新。
+为 Windows x64 上的 Steam 版《方舟：生存飞升》准备的中英文双语免安装工具。在游戏盘空间有限时，先看本次更新要下载多少、需要多少临时空间，再决定是否原地更新。
 
-**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.3.0-preview.1/ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.3.0-preview.1)
+**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.4.0-preview.1/ARK-Update-Assistant-v0.4.0-preview.1-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.4.0-preview.1)
 
 > **预览版，请先备份存档。** 原地更新直接改写游戏文件，没有完整回滚副本。断电、强制关闭或校验失败可能需要用 Steam 修复或重新下载。程序尚未签名。此版本已通过本机扫描和模拟更新测试，尚未用真实在线补丁完成端到端验证。
 
 ![中文界面，图中为演示数据](docs/preview.png)
+
+## 界面语言
+
+默认跟随 Windows 显示语言。中文系统使用简体中文，其他语言使用英语。在启动安全声明或主界面右上角选择 **简体中文**、**English** 或 **跟随系统语言**。切换即时生效，手动选择保存在当前 Windows 用户的 `language-v1.txt` 中。恢复跟随系统后，重启助手可识别新的系统语言。切换声明语言后需重新滚动到底部。
 
 ## 第一次使用
 
@@ -21,7 +25,7 @@
 在下载目录中可用 PowerShell 计算压缩包的 SHA-256，与发布页的 `SHA256SUMS.txt` 对照。
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.4.0-preview.1-win-x64.zip -Algorithm SHA256
 ```
 
 ## 什么时候适用

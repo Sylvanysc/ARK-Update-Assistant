@@ -1,5 +1,54 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
+let language = 'zh', languageMode = 'system', switching = false;
+const tr = (value) => translate(value, language);
+const selectors = [$('language'), $('noticeLanguage')];
+// Bind the original static text once. Retain nested controls, SVG icons and runtime state.
+const staticLabels = [];
+const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT);
+for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+  const source = node.data;
+  if (/\p{Script=Han}/u.test(source)) staticLabels.push(() => {
+    node.data = language === 'zh' ? source : source.replace(source.trim(), tr(source));
+  });
+}
+for (const node of document.querySelectorAll('[aria-label]')) {
+  const source = node.getAttribute('aria-label');
+  staticLabels.push(() => node.setAttribute('aria-label', tr(source)));
+}
+function applyLanguage(data) {
+  const changed = language !== data.language;
+  language = data.language;
+  languageMode = data.languageMode;
+  document.documentElement.lang = language === 'zh' ? 'zh-CN' : 'en';
+  for (const update of staticLabels) update();
+  for (const selector of selectors) {
+    selector.replaceChildren(new Option(tr('跟随系统语言'), 'system'),
+      new Option('简体中文', 'zh'), new Option('English', 'en'));
+    selector.value = languageMode;
+  }
+  if (changed && notice.open) resetReading();
+}
+for (const selector of selectors) {
+  selector.onchange = async () => {
+    if (switching || closed) return;
+    switching = true;
+    for (const control of selectors) control.disabled = true;
+    try {
+      actual = await request('lang-' + selector.value);
+      applyLanguage(actual);
+      paint(sim || actual);
+    } catch {
+      selector.value = languageMode;
+      const error = '无法保存语言设置，请检查本机目录权限。';
+      if (notice.open) text('readHint', error);
+      else window.alert(tr(error));
+    } finally {
+      switching = false;
+      for (const control of selectors) control.disabled = false;
+    }
+  };
+}
 const token = location.hash.slice(1) || sessionStorage.getItem('page');
 sessionStorage.setItem('page', token);
 history.replaceState(null, '', '/');
@@ -13,11 +62,11 @@ const bytes = (n) =>
         ? (n / GiB).toFixed(2) + ' GiB'
         : (n / 2 ** 20).toFixed(1) + ' MiB';
 const text = (id, value) => {
-  $(id).textContent = value;
+  $(id).textContent = tr(value);
 };
 const element = (name, value, cls) => {
   const el = document.createElement(name);
-  el.textContent = value;
+  el.textContent = tr(value);
   if (cls) el.className = cls;
   return el;
 };
@@ -80,7 +129,7 @@ function detail() {
   if (!s?.log?.length) note('当前没有事件。');
   for (const item of s?.log || []) {
     const row = element('div', '', 'entry');
-    row.append(element('time', item.at), document.createTextNode(item.text));
+    row.append(element('time', item.at), document.createTextNode(tr(item.text)));
     $('content').append(row);
   }
 }
@@ -94,14 +143,14 @@ function networkSettings() {
   input.type = 'text';
   input.id = 'proxyAddress';
   input.placeholder = 'http://127.0.0.1:7890';
-  input.setAttribute('aria-label', '手动代理地址');
+  input.setAttribute('aria-label', tr('手动代理地址'));
   input.autocomplete = 'off';
   input.spellcheck = false;
   input.maxLength = 300;
   input.value = current.address;
   const warning = element('div', '', 'proxyError');
   warning.setAttribute('role', 'alert');
-  note('当前连接方式 · ' + current.label);
+  note(tr('当前连接方式 ·') + ' ' + tr(current.label));
   $('content').append(choices, help, input, warning);
   const hints = {
     system:
@@ -113,7 +162,7 @@ function networkSettings() {
   function choose(value) {
     mode = value;
     input.hidden = value !== 'manual';
-    help.textContent = hints[value];
+    help.textContent = tr(hints[value]);
     warning.textContent = '';
     for (const b of choices.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   }
@@ -144,7 +193,7 @@ function networkSettings() {
       if (dialog === 'network') close();
       paint(actual);
     } catch {
-      warning.textContent = '无法保存，请检查代理地址、目录权限与当前任务状态。';
+      warning.textContent = tr('无法保存，请检查代理地址、目录权限与当前任务状态。');
     } finally {
       save.disabled = false;
     }
@@ -154,19 +203,19 @@ $('network').onclick = networkSettings;
 function feedback() {
   modal('feedback', '反馈问题');
   const info = actual?.diagnostic;
-  const stage = info?.stage || titles[actual?.phase] || '界面或启动';
-  const code = info?.code || '无错误码';
-  const version = actual?.version || '未知';
-  const summary = ['助手版本　' + version, '发生阶段　' + stage, '错误代码　' + code].join('\n');
+  const stage = tr(info?.stage || titles[actual?.phase] || '界面或启动');
+  const code = info?.code || tr('无错误码');
+  const version = actual?.version || tr('未知');
+  const summary = [tr('助手版本') + '  ' + version, tr('发生阶段') + '  ' + stage, tr('错误代码') + '  ' + code].join('\n');
   note('将前往公开的 GitHub Issues。下列信息会预填到草稿中，提交前仍可编辑。');
   $('content').append(element('pre', summary, 'summary'));
   note('请补充复现步骤。不要上传原始日志、路径、账号、密码、验证码、二维码或控制台链接。');
   const dest = new URL('https://github.com/Sylvanysc/ARK-Update-Assistant/issues/new');
-  dest.searchParams.set('title', '[反馈] ' + stage + ' · ' + code);
+  dest.searchParams.set('title', tr('[反馈]') + ' ' + stage + ' · ' + code);
   dest.searchParams.set(
     'body',
     summary +
-      '\n\n### 操作步骤\n\n### 实际现象与预期结果\n\n<!-- 公开反馈前请删除账号、凭据、本机路径等隐私信息。 -->',
+      tr('\n\n### 操作步骤\n\n### 实际现象与预期结果\n\n<!-- 公开反馈前请删除账号、凭据、本机路径等隐私信息。 -->'),
   );
   const link = element('a', '前往 GitHub 填写反馈 ↗', 'issueLink');
   link.href = dest.href;
@@ -193,7 +242,7 @@ function authorize() {
     choices.append(qrMethod, pwMethod);
     $('content').append(choices, methodHint);
     const saveLabel = element('label', '', 'saveChoice');
-    saveLabel.append(remember, document.createTextNode('记住登录 · 仅限个人电脑'));
+    saveLabel.append(remember, document.createTextNode(tr('记住登录 · 仅限个人电脑')));
     $('content').append(saveLabel);
     note('可用 Windows 加密保存助手授权，供下次自动登录。助手不保存账号密码和验证码。');
   }
@@ -201,7 +250,7 @@ function authorize() {
   const label = element('label', ''),
     box = element('input', '');
   box.type = 'checkbox';
-  label.append(box, document.createTextNode('我已了解风险，确认授权并执行更新'));
+  label.append(box, document.createTextNode(tr('我已了解风险，确认授权并执行更新')));
   $('content').append(label);
   const b = button(saved ? '自动登录并更新' : '继续到 Steam Guard', () => {
     close();
@@ -221,10 +270,10 @@ function authorize() {
     password = pw;
     qrMethod.setAttribute('aria-pressed', String(!pw));
     pwMethod.setAttribute('aria-pressed', String(pw));
-    methodHint.textContent = pw
+    methodHint.textContent = tr(pw
       ? '继续后请切换到助手控制台，依次输入账号名和密码。输入不回显。验证方式由 Steam 决定，可能仍需手机。'
-      : '请用手机 Steam 扫码，核对设备和登录地点后确认。';
-    b.textContent = pw ? '前往控制台登录' : '继续到 Steam Guard';
+      : '请用手机 Steam 扫码，核对设备和登录地点后确认。');
+    b.textContent = tr(pw ? '前往控制台登录' : '继续到 Steam Guard');
     box.checked = false;
     b.disabled = true;
   }
@@ -256,7 +305,7 @@ function sampleCode() {
         ctx.fillRect(18 + 6 * x, 18 + 6 * y, 6, 6);
       }
     }
-  canvas.setAttribute('aria-label', '演示图案，无登录功能');
+  canvas.setAttribute('aria-label', tr('演示图案，无登录功能'));
   return canvas;
 }
 function previewQr() {
@@ -277,7 +326,7 @@ function qr(s) {
   if (preview) code.append(sampleCode(), element('strong', '演示码 · 无法登录'));
   else if (s.qr) {
     const image = element('img', '');
-    image.alt = 'Steam Guard 授权二维码';
+    image.alt = tr('Steam Guard 授权二维码');
     image.src = s.qr;
     code.append(image);
   }
@@ -304,7 +353,7 @@ function bind(id, title, fn) {
   b.hidden = !title;
   b.disabled = !fn;
   b.onclick = fn || null;
-  if (title) b.textContent = title;
+  if (title) b.textContent = tr(title);
 }
 async function send(key) {
   if (sim || closed) return;
@@ -328,19 +377,19 @@ function paint(s) {
     d = s.done || {},
     items = g?.depots || [];
   $('banner').hidden = !sim;
-  text('appVersion', 'ARK Update Assistant · ' + (actual?.version || '预览版'));
+  text('appVersion', 'ARK Update Assistant · ' + (actual?.version || tr('预览版')));
   $('feedback').disabled = !!sim;
   $('network').disabled = !!sim || s.busy;
-  text('network', sim ? '网络 · 演示' : (s.network?.label || '网络设置') + ' ⚙');
+  text('network', sim ? '网络 · 演示' : tr(s.network?.label || '网络设置') + ' ⚙');
   $('failure').hidden =
     !!sim || !['blocked', 'error', 'missing'].includes(p) || s.diagnostic?.code === 'CANCELLED';
-  text('fault', s.diagnostic ? s.diagnostic.stage + ' · ' + s.diagnostic.code : titles[p]);
+  text('fault', s.diagnostic ? tr(s.diagnostic.stage) + ' · ' + s.diagnostic.code : titles[p]);
   $('demo').disabled = s.busy && !sim;
-  $('demo').textContent = sim ? '退出演示' : '体验演示';
+  text('demo', sim ? '退出演示' : '体验演示');
   $('quit').disabled = !!sim || s.busy;
   text('title', s.paused ? '下载已暂停' : s.recovery && p === 'ready' ? '继续未完成的更新' : titles[p]);
   text('message', s.message);
-  text('version', g ? '版本 ' + g.build + (g.build !== g.target ? ' → ' + g.target : '') : '版本未知');
+  text('version', g ? tr('版本') + ' ' + tr(g.build) + (g.build !== g.target ? ' → ' + tr(g.target) : '') : '版本未知');
   text(
     'steam',
     s.steam.active ? 'Steam 已登录' : s.steam.steam ? 'Steam 运行中 · 登录未确认' : 'Steam 已退出',
@@ -355,7 +404,7 @@ function paint(s) {
   $('review').disabled = !!sim || s.busy;
   $('warning').hidden = !s.alert;
   text('warning', s.alert || '');
-  text('disk', g ? '安装于 ' + g.volume.slice(0, 2).toUpperCase() : '未检测到安装盘');
+  text('disk', g ? tr('安装于') + ' ' + g.volume.slice(0, 2).toUpperCase() : '未检测到安装盘');
   if (!s.qr) seen = '';
   if (dialog === 'qr' && ((!sim && !s.qr) || p !== 'auth')) close();
   $('previewQr').hidden = !sim || p !== 'ready';
@@ -425,7 +474,7 @@ function paint(s) {
       bar = element('progress', '');
     bar.max = t?.[key] || 1;
     bar.value = d[key] || 0;
-    bar.setAttribute('aria-label', label);
+    bar.setAttribute('aria-label', tr(label));
     row.append(
       element('span', label),
       bar,
@@ -437,14 +486,14 @@ function paint(s) {
   text(
     'hint',
     p === 'old'
-      ? '旧文件检查 ' + Math.floor((100 * (d.old || 0)) / t.old) + '%'
+      ? tr('旧文件检查') + ' ' + Math.floor((100 * (d.old || 0)) / t.old) + '%'
       : p === 'current'
         ? '依据本机记录。若 Steam 刚发布更新，请先刷新下载页。'
         : '写入和校验显示处理量，不计入额外空间。',
   );
   text('free', g ? (g.free / GiB).toFixed(1) : '—');
   text('used', bytes(g?.size));
-  text('drive', g ? g.volume.slice(0, 2).toUpperCase() + ' 盘' : '未知');
+  text('drive', g ? g.volume.slice(0, 2).toUpperCase() + ' ' + tr('盘') : '未知');
   text('cache', bytes(t?.cache));
   text('reserve', bytes(t?.reserve));
   $('arc').setAttribute(
@@ -454,7 +503,7 @@ function paint(s) {
   text(
     'spaceHint',
     t
-      ? '估算含文件增长及 2 GiB 余量。已缓存 ' + bytes(t.cached || 0) + '。'
+      ? tr('估算含文件增长及 2 GiB 余量。已缓存') + ' ' + bytes(t.cached || 0) + (language === 'en' ? '.' : '。')
       : '检测到补丁清单后，自动估算临时空间。',
   );
   text('amount', items.length);
@@ -474,7 +523,7 @@ function paint(s) {
         : active
           ? '处理中'
           : item.counts
-            ? item.files + ' 个变更文件'
+            ? item.files + ' ' + (language === 'en' && item.files === 1 ? 'changed file' : tr('个变更文件'))
             : '已安装';
     badge.append(element('span', label, 'status' + (item.counts && p !== 'finished' ? ' pending' : '')));
     row.append(
@@ -615,11 +664,16 @@ for (const gate of document.querySelectorAll('.readGate')) {
 $('previewQr').onclick = previewQr;
 function showNotice() {
   if (notice.open) return;
+  resetReading();
+  notice.showModal();
+  reading.focus({ preventScroll: true });
+}
+function resetReading() {
   lastAttempt = null;
   understood.disabled = true;
   $('readHint').classList.remove('reminder');
   dismiss.disabled = !actual.noticeHidden;
-  dismiss.textContent = actual.noticeHidden ? '恢复每次显示' : '不再显示';
+  text('dismiss', actual.noticeHidden ? '恢复每次显示' : '不再显示');
   $('exitNotice').hidden = !actual.noticeRequired;
   $('exitNotice').disabled = !!actual.busy;
   text(
@@ -629,9 +683,7 @@ function showNotice() {
       : '请向下滚动到底部，解锁「不再显示」和「我已了解」。',
   );
   $('readProgress').value = 0;
-  notice.showModal();
   reading.scrollTop = 0;
-  reading.focus({ preventScroll: true });
 }
 reading.onscroll = () => {
   const limit = reading.scrollHeight - reading.clientHeight;
@@ -684,17 +736,20 @@ async function poll() {
   polling = true;
   try {
     const data = await request();
-    if (!sim && !closed) {
+    if (!sim && !closed && !switching) {
       actual = data;
+      if (!initialized || data.languageMode !== languageMode) applyLanguage(data);
       paint(data);
       $('exitNotice').disabled = !!data.busy;
       if (!initialized) {
+        document.body.classList.remove('loading');
         initialized = true;
         if (data.noticeRequired) showNotice();
       }
     }
   } catch {
     if (!closed && !sim) {
+      document.body.classList.remove('loading');
       text('title', '本机服务未连接');
       text('message', '请重新打开助手，使用新打开的页面。');
       bind('main', '重试连接', poll);

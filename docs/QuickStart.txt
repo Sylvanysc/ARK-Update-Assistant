@@ -1,5 +1,6 @@
-ARK 更新助手 · Windows x64 · 公开预览版
+﻿ARK 更新助手 · Windows x64 · 公开预览版
 项目主页 https://github.com/Sylvanysc/ARK-Update-Assistant
+默认跟随 Windows 显示语言。在安全声明或主界面右上角可选跟随系统语言、简体中文或 English。手动选择会在本机保存。切换声明语言后请重新滚动到底部。
 
 解压后双击 ARK-Update-Assistant.exe，保留控制台窗口，在默认浏览器操作。
 启动时请阅读安全声明。滚动到底部才可点击「我已了解」或「不再显示」。页脚的「安全声明」可以恢复每次显示。

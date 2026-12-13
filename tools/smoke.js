@@ -25,7 +25,7 @@ async function test() {
     const url = first.toString().match(/http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64}/)[0];
     const { origin, hash } = new URL(url);
     const headers = { 'X-ARK-Page': hash.slice(1), Origin: origin };
-    for (const part of ['/', '/app.js', '/style.css', '/island.svg']) {
+    for (const part of ['/', '/app.js', '/i18n.js', '/style.css', '/island.svg']) {
       const response = await fetch(origin + part);
       assert.equal(response.status, 200);
       assert((await response.text()).length > 1000);
@@ -39,6 +39,14 @@ async function test() {
     assert(['current', 'ready', 'missing', 'blocked'].includes(data.phase));
     assert(data.noticeRequired && !data.saved);
     assert.equal(data.network.mode, 'system');
+    assert.equal(data.languageMode, 'system');
+    assert(['zh', 'en'].includes(data.language));
+    for (const mode of ['en', 'zh', 'system']) {
+      const switched = await fetch(origin + '/action', { method: 'POST', headers, body: 'lang-' + mode });
+      const view = await switched.json();
+      assert.equal(view.language, mode === 'system' ? data.language : mode);
+      assert(view.noticeRequired);
+    }
     assert.equal(data.version, require('../package.json').version);
     const ack = await fetch(origin + '/action', { method: 'POST', headers, body: 'notice-once' });
     assert.equal((await ack.json()).noticeRequired, false);
@@ -53,6 +61,37 @@ async function test() {
     if (child.exitCode === null) await once(child, 'exit');
     assert.equal(fs.readdirSync(dir).length, 2);
     assert.deepEqual(fs.readdirSync(path.join(dir, 'ARK-Update-Assistant')), ['network-v1.json']);
+    // Relaunch the same portable EXE with an existing per-user language override.
+    const selected = data.language === 'en' ? 'zh' : 'en';
+    require('../src/profile').profile(dir).saveLanguage(selected);
+    const restarted = spawn(exe, ['--no-browser'], {
+      cwd: dir, env: { ...process.env, LOCALAPPDATA: dir }, windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const exit = once(restarted, 'exit');
+    const deadline = setTimeout(() => restarted.kill(), 30000);
+    try {
+      const [line] = await once(restarted.stdout, 'data');
+      const address = new URL(line.toString().match(/http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64}/)[0]);
+      const auth = { 'X-ARK-Page': address.hash.slice(1), Origin: address.origin };
+      let view;
+      do {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        view = await (await fetch(address.origin + '/status', { headers: auth })).json();
+      } while (view.busy);
+      assert.equal(view.language, selected);
+      assert.equal(view.languageMode, selected);
+      assert(view.noticeRequired && !view.saved);
+      assert.equal(view.network.mode, 'direct');
+      const quit = await fetch(address.origin + '/action', { method: 'POST', headers: auth, body: 'quit' });
+      assert(quit.ok);
+      assert.equal((await exit)[0], 0);
+      console.log('Portable language restart OK:', data.language, '->', selected);
+    } finally {
+      clearTimeout(deadline);
+      if (restarted.exitCode === null) restarted.kill();
+      await exit;
+    }
     console.log('Portable smoke test OK');
   } finally {
     clearTimeout(timer);

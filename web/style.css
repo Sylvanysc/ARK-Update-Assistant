@@ -45,6 +45,7 @@ input:focus-visible {
   outline: 3px solid #ecaa4d;
   outline-offset: 2px;
 }
+body.loading { visibility: hidden; }
 header {
   background: #fff;
   border-bottom: 1px solid var(--line);
@@ -96,6 +97,32 @@ nav {
 .actions {
   gap: 8px;
   color: #45615b;
+}
+.language {
+  cursor: pointer;
+  background: #f5f9f8;
+  border: 1px solid #c9dbd6;
+  border-radius: 8px;
+  color: #165b51;
+  font: 600 13px/1.5 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  padding: 7px 8px;
+  max-width: 155px;
+}
+.language:hover { background: #e8f4f0; }
+.language:focus-visible { outline: 3px solid #ecaa4d; }
+@media (max-width: 840px) {
+  nav { flex-wrap: wrap; gap: 6px; height: auto; padding: 10px 0; }
+  .actions { flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  header nav { height: auto; }
+  .actions { width: 100%; justify-content: space-between; }
+  .language { font-size: 12px; padding: 6px 3px; }
+  #notice small { display: none; }
+  #notice .heading, .noticeActions, .list .heading, .buttons { flex-wrap: wrap; }
+  :lang(en) .detail div { flex-wrap: wrap; column-gap: 8px; }
+  :lang(en) .detail b { margin-left: auto; }
+  :lang(en) .list label { font-size: 12px; }
 }
 .terminal {
   font: bold 16px monospace;

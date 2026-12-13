@@ -59,6 +59,11 @@ test('interactive terminal input is hidden, rejects pipes and restores terminal 
   assert.equal(await answer, 'dummy-secret');
   assert(!printed.includes('dummy-secret'));
   assert(!input.raw);
+  const english = prompt('Steam 邮箱验证码', abort.signal, input, out, 'en');
+  input.write('example-code\r');
+  assert.equal(await english, 'example-code');
+  assert(printed.includes('Steam email code') && printed.includes('hidden input'));
+  assert(!printed.includes('example-code'));
   const interrupted = prompt('test', abort.signal, input, out);
   abort.abort();
   await assert.rejects(interrupted, /取消/);
