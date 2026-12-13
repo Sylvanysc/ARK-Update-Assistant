@@ -26,8 +26,12 @@
     </header>
     <main>
       <div id="warning" role="alert" hidden></div>
+      <div id="failure" hidden>
+        <strong id="fault"></strong><button id="reportError">反馈此问题 ↗</button>
+      </div>
       <div id="banner" hidden>
-        演示模式 · 使用示例数据，不会登录、下载或修改文件。 <button id="leave">返回真实状态 →</button>
+        演示模式 · 使用示例数据，不会登录、下载或修改文件。 <button id="previewQr">预览扫码页</button
+        ><button id="leave">返回真实状态 →</button>
       </div>
       <div class="hero">
         <div class="art" aria-hidden="true"></div>
@@ -43,7 +47,7 @@
       <div class="strip">
         <div><i id="dot"></i><span id="steam"></span></div>
         <span id="auth"></span><button id="forget" hidden>忘记登录</button><span id="version"></span
-        ><span id="disk"></span>
+        ><button id="network" aria-label="网络设置">网络设置</button><span id="disk"></span>
       </div>
       <section class="columns">
         <div class="card">
@@ -98,8 +102,8 @@
         <div class="empty" hidden id="empty"></div>
       </div>
       <footer>
-        <span>ARK Update Assistant · 0.2.0 Preview 1</span><button id="review">安全声明</button
-        ><button id="quit">退出助手</button>
+        <span id="appVersion">ARK Update Assistant</span><button id="feedback">问题反馈 ↗</button
+        ><button id="review">安全声明</button><button id="quit">退出助手</button>
       </footer>
     </main>
     <dialog id="notice" aria-labelledby="noticeTitle">
@@ -116,16 +120,21 @@
         <h3>01　令牌与隐私</h3>
         <p>
           本助手不会窃取 Steam 令牌，也不会把令牌上传给开发者或其他第三方。助手不会读取 Steam
-          客户端保存的登录凭据。登录、授权和下载需要与 Steam 及其内容服务通信。
+          客户端保存的登录凭据。登录、授权和下载需要与 Steam
+          及其内容服务通信。网络默认跟随系统代理，代理可能看到目标主机等连接信息，请只使用可信代理。
         </p>
         <p>
           助手保存的授权、偏好、补丁缓存和备份都只存放在本机。助手不上传存档或活动记录。请勿分享二维码、验证码、控制台链接或授权文件。
         </p>
         <h3>02　记住登录</h3>
         <p>
-          勾选后，扫码登录成功时，助手用 Windows
+          账号密码登录仅在本机助手控制台输入。助手会通过 Steam
+          登录库处理账号、密码和验证码，不会保存这些输入。请勿把它们粘贴到网页、聊天或 GitHub 反馈中。
+        </p>
+        <p>
+          勾选「记住登录」后，登录成功时，助手用 Windows
           当前用户的密钥加密保存自己的授权。下次确认更新时会自动登录。授权过期、被撤销或 Steam
-          要求验证时，可能需要重新扫码。
+          要求验证时，可能需要重新登录。
         </p>
         <p>
           能以同一 Windows
@@ -153,8 +162,8 @@
       <div id="readHint" role="status"></div>
       <div class="noticeActions">
         <button id="exitNotice">退出助手</button>
-        <button id="dismiss" disabled>不再显示</button>
-        <button id="understood">我已了解</button>
+        <span class="readGate"><button id="dismiss" disabled>不再显示</button></span>
+        <span class="readGate"><button id="understood" disabled>我已了解</button></span>
       </div>
     </dialog>
     <dialog id="modal">

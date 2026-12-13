@@ -3,6 +3,8 @@ const SteamUser = require('steam-user');
 const { LoginSession, EAuthTokenPlatformType } = require('steam-session');
 const QR = require('qrcode');
 const { check, APP } = require('./local');
+const { codeOf } = require('./diagnostics');
+const { passwordLogin } = require('./password');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function timed(task, ms) {
   let timeout;
@@ -13,12 +15,27 @@ function timed(task, ms) {
     }),
   ]).finally(() => clearTimeout(timeout));
 }
-function friendly(e) {
+function friendly(e, stage) {
   const m = String(e.message || '');
-  if (/403|401|AccessDenied|NoSubscription|RateLimit|AccountLocked|FileNotFound/i.test(m))
-    return 'Steam 未批准登录或内容请求。请在官方客户端核对安全提示与拥有权限，勿重复扫码。';
+  const code = codeOf(e);
+  if (/Proxy CONNECT|establish tunnel|proxy authentication|HTTP error 407/i.test(m))
+    return '代理连接失败，请检查网络设置和代理服务。';
+  if (code === 'HTTP 304')
+    return '服务器提示缓存仍有效，但没有返回本次需要的数据。请重新检测，若再次出现请反馈。';
+  if (code === 'HTTP 429' || /RateLimit/i.test(m)) return '请求过于频繁，请稍后再试。';
+  if (code === 'HTTP 403' || code === 'HTTP 401' || /AccessDenied|NoSubscription|AccountLocked/i.test(m))
+    return 'Steam 未批准登录或内容请求。请在官方客户端核对安全提示与游戏权限，勿反复登录。';
+  if (stage === 'auth' && e.eresult === 5) return '账号或密码未通过验证，请核对后再试。';
+  if (stage === 'auth' && [65, 71, 88].includes(e.eresult)) return '验证码无效或已过期，请重新验证。';
   if (/timeout|timed out|socket|ECONN|ENET|ENOTFOUND|EAI_AGAIN/i.test(m))
     return 'Steam 连接中断。检查网络后重新检测，已校验的下载会保留。';
+  if (
+    stage === 'auth' &&
+    !/^(?:已取消授权|请双击助手程序，使用本机交互式控制台登录。|账号名不能为空|密码不能为空|验证码不能为空|请在官方 Steam 客户端检查验证方式。|本次授权不可用，请重新检测|登录初始化或续期失败，请稍后重新检测。)$/.test(
+      m,
+    )
+  )
+    return '登录未完成，请检查网络和 Steam 安全提示。';
   if (/ENOSPC/.test(m)) return '游戏盘空间不足。请释放空间后重试。';
   if (/EPERM|EACCES|EBUSY/.test(m))
     return '文件正在使用或没有写入权限，请退出游戏及 Steam 并检查文件夹权限。';
@@ -27,6 +44,7 @@ function friendly(e) {
 }
 async function scanCode(ctx, display) {
   const session = (ctx.session = new LoginSession(EAuthTokenPlatformType.SteamClient, {
+    agent: ctx.network?.agent,
     machineFriendlyName: 'ARK Update Assistant',
   }));
   session.loginTimeout = 3 * 60 * 1000;
@@ -82,6 +100,9 @@ function logout(ctx) {
 // does not await the response handler. Finish that step before starting a patch
 // and translate a rejected renewal into a normal login error.
 class UpdateClient extends SteamUser {
+  _getProxyAgent() {
+    return this.routeAgent || super._getProxyAgent();
+  }
   async _handleLogOnResponse(body) {
     try {
       await super._handleLogOnResponse(body);
@@ -91,7 +112,7 @@ class UpdateClient extends SteamUser {
     }
   }
 }
-async function signIn(ctx, display, { profile, remember, report }, deps = {}) {
+async function signIn(ctx, display, { profile, remember, report, method = 'qr' }, deps = {}) {
   const make = deps.make || ((options) => new UpdateClient(options));
   const scan = deps.scan || scanCode;
   const cancelled = () => {
@@ -115,6 +136,7 @@ async function signIn(ctx, display, { profile, remember, report }, deps = {}) {
       webCompatibilityMode: true,
       renewRefreshTokens: remember && existing,
     }));
+    client.routeAgent = ctx.network?.agent;
     let latest = value,
       accepted = false;
     if (remember)
@@ -147,7 +169,7 @@ async function signIn(ctx, display, { profile, remember, report }, deps = {}) {
       ctx.cancelLogin = null;
     }
   }
-  if (remember && profile.saved()) {
+  if (method === 'qr' && remember && profile.saved()) {
     let previous;
     try {
       previous = profile.load();
@@ -169,7 +191,10 @@ async function signIn(ctx, display, { profile, remember, report }, deps = {}) {
     report('已保存的授权无法使用，请重新扫码。');
   }
   cancelled();
-  const value = await scan(ctx, display);
+  const value =
+    method === 'password'
+      ? await (deps.password || passwordLogin)(ctx, report)
+      : await scan(ctx, display);
   cancelled();
   check(usable(value), '本次授权不可用，请重新检测');
   return connect(value, false);
@@ -179,12 +204,10 @@ async function metadata(client, g) {
   const { apps } = await timed(client.getProductInfo(ids, [], true), 45000);
   return apps;
 }
-function downloader(user) {
-  const lists = new Map(),
-    authorized = new Set();
-  return async (d, hash) => {
-    if (!lists.has(d.owner)) lists.set(d.owner, user.getContentServers(d.owner));
-    const { servers } = await lists.get(d.owner);
+function downloader(user, { report = () => {}, wait = delay } = {}) {
+  const pools = new Map();
+  async function discover(d) {
+    const { servers } = await user.getContentServers(d.owner);
     const available = servers.filter(
       (s) =>
         ['mandatory', 'optional'].includes(s.https_support) &&
@@ -192,22 +215,75 @@ function downloader(user) {
         (!s.vhost || /^[a-z0-9.-]+$/i.test(s.vhost)),
     );
     check(available.length, '未找到支持 HTTPS 的 Steam 内容服务器');
-    for (let n = 0; n < 3; n++) {
-      const s = { ...available[n % available.length], https_support: 'mandatory' };
-      const key = d.id + '@' + (s.vhost || s.Host);
-      if (authorized.has(key)) s.usetokenauth = 1;
-      const get = async () => (await timed(user.downloadChunk(d.owner, d.id, hash, s), 45000)).chunk;
+    const unique = new Map();
+    for (const s of available) {
+      const key = (s.Host + '|' + (s.vhost || s.Host)).toLowerCase();
+      if (!unique.has(key))
+        unique.set(key, { server: { ...s, https_support: 'mandatory' }, ready: false });
+    }
+    return { nodes: [...unique.values()], cursor: 0 };
+  }
+  async function load(node, d, hash) {
+    const get = async () =>
+      (await timed(user.downloadChunk(d.owner, d.id, hash, { ...node.server }), 45000)).chunk;
+    try {
+      return await get();
+    } catch (e) {
+      if (codeOf(e) !== 'HTTP 403' || node.server.usetokenauth) throw e;
+      node.server.usetokenauth = 1;
+      return get();
+    }
+  }
+  function retryable(e) {
+    if (/Proxy CONNECT|establish tunnel|proxy authentication/i.test(e.message)) return false;
+    return (
+      /^(HTTP 5\d\d|HTTP 408|TIMEOUT|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ENETUNREACH|ECONNRESET|ECONNREFUSED)$/.test(
+        codeOf(e),
+      ) || /socket hang up|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i.test(e.message)
+    );
+  }
+  return async (d, hash) => {
+    const id = d.owner + ':' + d.id;
+    if (!pools.has(id)) pools.set(id, discover(d));
+    const pool = await pools.get(id);
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      if (pool.failure) throw pool.failure;
+      const generation = pool.cursor;
+      const node = pool.nodes[generation % pool.nodes.length];
       try {
-        return await get();
-      } catch (e) {
-        if (/HTTP error 403/.test(e.message) && !s.usetokenauth) {
-          s.usetokenauth = 1;
-          const data = await get();
-          authorized.add(key);
-          return data;
+        // Probe with one real chunk. Other workers wait but fetch their own hashes.
+        if (!node.ready) {
+          if (!node.probe) {
+            node.probe = load(node, d, hash);
+            try {
+              const chunk = await node.probe;
+              node.ready = true;
+              return chunk;
+            } finally {
+              node.probe = null;
+            }
+          }
+          await node.probe;
         }
-        if (n === 2 || !/timeout|timed out|ECONN|HTTP error 5\d\d/i.test(e.message)) throw e;
-        await delay(1500 * (n + 1));
+        if (pool.failure) throw pool.failure;
+        return await load(node, d, hash);
+      } catch (e) {
+        if (!retryable(e) || attempt === 5) {
+          pool.failure = e;
+          throw e;
+        }
+        if (pool.cursor === generation) {
+          pool.cursor++;
+          report(
+            '内容库 ' +
+              d.id +
+              ' · ' +
+              (pool.nodes.length === 1
+                ? '节点暂时不可用，稍后重试'
+                : '切换下载节点 ' + ((pool.cursor % pool.nodes.length) + 1) + ' / ' + pool.nodes.length),
+          );
+        }
+        await wait(900 * attempt);
       }
     }
   };

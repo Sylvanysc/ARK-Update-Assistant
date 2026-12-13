@@ -38,12 +38,21 @@ async function test() {
     console.log('Standalone scan', data.phase, 'depots', data.install?.depots.length);
     assert(['current', 'ready', 'missing', 'blocked'].includes(data.phase));
     assert(data.noticeRequired && !data.saved);
+    assert.equal(data.network.mode, 'system');
+    assert.equal(data.version, require('../package.json').version);
     const ack = await fetch(origin + '/action', { method: 'POST', headers, body: 'notice-once' });
     assert.equal((await ack.json()).noticeRequired, false);
+    const saved = await fetch(origin + '/network', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: '{"mode":"direct"}',
+    });
+    assert.equal((await saved.json()).network.mode, 'direct');
     const off = await fetch(origin + '/action', { method: 'POST', headers, body: 'quit' });
     assert(off.ok);
     if (child.exitCode === null) await once(child, 'exit');
-    assert.equal(fs.readdirSync(dir).length, 1);
+    assert.equal(fs.readdirSync(dir).length, 2);
+    assert.deepEqual(fs.readdirSync(path.join(dir, 'ARK-Update-Assistant')), ['network-v1.json']);
     console.log('Portable smoke test OK');
   } finally {
     clearTimeout(timer);

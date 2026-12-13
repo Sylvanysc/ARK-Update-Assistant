@@ -35,6 +35,7 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
   const dir = base && path.isAbsolute(base) ? path.join(base, 'ARK-Update-Assistant') : null;
   const session = dir && path.join(dir, 'session-v1.dpapi');
   const notice = dir && path.join(dir, 'notice-v1.dismissed');
+  const network = dir && path.join(dir, 'network-v1.json');
   function store(file, buf) {
     check(dir, '无法定位本地用户目录');
     folder(dir);
@@ -49,6 +50,14 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
     }
   }
   return {
+    network() {
+      if (!network || !fs.existsSync(network)) return { mode: 'system', address: '' };
+      check(plain(network).size < 1024, '网络设置文件异常。');
+      return require('./network').normalize(JSON.parse(fs.readFileSync(network, 'utf8')));
+    },
+    saveNetwork(config) {
+      store(network, JSON.stringify(require('./network').normalize(config)));
+    },
     saved: () => !!session && fs.existsSync(session),
     dismissed: () => {
       try {

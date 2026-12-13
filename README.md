@@ -2,7 +2,7 @@
 
 为 Windows x64 上的 Steam 版《方舟：生存飞升》准备的中文免安装工具。在游戏盘空间有限时，先看本次更新要下载多少、需要多少临时空间，再决定是否原地更新。
 
-**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.2.0-preview.1/ARK-Update-Assistant-v0.2.0-preview.1-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.2.0-preview.1)
+**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.3.0-preview.1/ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.3.0-preview.1)
 
 > **预览版，请先备份存档。** 原地更新直接改写游戏文件，没有完整回滚副本。断电、强制关闭或校验失败可能需要用 Steam 修复或重新下载。程序尚未签名。此版本已通过本机扫描和模拟更新测试，尚未用真实在线补丁完成端到端验证。
 
@@ -11,15 +11,15 @@
 ## 第一次使用
 
 1. 在发布页下载文件名以 `win-x64.zip` 结尾的压缩包，解压后双击 `ARK-Update-Assistant.exe`。无需安装 Node.js。保留控制台窗口，默认浏览器会打开本机页面。
-2. 阅读安全声明。点击 **我已了解** 只关闭本次提示，向下滚动到底部后可选 **不再显示**。在页脚点 **安全声明** 可重新阅读或恢复每次显示。点击 **体验演示** 可以查看示例进度、暂停和继续。演示不登录、不下载、不改写游戏。
+2. 阅读安全声明。向下滚动到底部后，点击 **我已了解** 只关闭本次提示，点击 **不再显示** 保存偏好。在页脚点 **安全声明** 可重新阅读或恢复每次显示。点击 **体验演示** 查看待更新计划，选 **预览扫码页** 和 **模拟扫码成功** 即可体验下载、暂停和继续。演示不登录、不下载、不改写游戏。
 3. 准备实际更新时，先把游戏目录中的 `ShooterGame\Saved` 备份到其他位置。打开 Steam 下载页，让客户端检查并尝试更新 ARK，随后暂停。回到助手点 **重新检测**。本机暂无待更新项仅描述 Steam 本地记录。
-4. 查看本体和各已安装 DLC 的变更，核对版本及磁盘余量。正常退出游戏和 Steam，再点 **授权并更新**。在个人电脑上可勾选 **记住登录**。用手机 Steam 核对本次独立的客户端登录请求。遇到异常登录提示、设备或地点不符时请取消。下次点 **开始更新** 并确认后，助手会尝试自动登录。
+4. 查看本体和各已安装 DLC 的变更，核对版本及磁盘余量。正常退出游戏和 Steam，再点 **授权并更新**。可以选择 **扫码登录** 或 **账号密码**。在个人电脑上可勾选 **记住登录**，下次确认更新时尝试自动登录。遇到异常登录提示、设备或地点不符时请取消。
 5. 下载阶段支持暂停和继续。写入开始后请保持供电，不要关闭控制台、启动 Steam 或游戏。等待 **更新已完成**，再打开 Steam。
 
 在下载目录中可用 PowerShell 计算压缩包的 SHA-256，与发布页的 `SHA256SUMS.txt` 对照。
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.2.0-preview.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip -Algorithm SHA256
 ```
 
 ## 什么时候适用
@@ -36,21 +36,44 @@ Get-FileHash .\ARK-Update-Assistant-v0.2.0-preview.1-win-x64.zip -Algorithm SHA2
 
 **会改哪些文件？** 助手校验原文件，按依赖顺序改写变更文件，再逐文件核对新哈希，成功后提交 Steam 安装记录。临时块、恢复标记、原安装记录及差分标记备份位于游戏库 `steamapps/.ark-update-assistant/2399830/` 下。成功后清理本次下载块。备份不含完整游戏和存档。请只使用可信的本机 Steam 库和清单，助手不独立验证清单数字签名。
 
+## 网络设置
+
+点击状态栏的齿轮，在没有任务运行时更改连接方式。每次确认更新后重新读取配置。只影响本助手，退出后不改 Windows 或 Steam 的设置。
+
+![网络设置示例](docs/network.png)
+
+| 模式 | 行为 |
+| --- | --- |
+| 跟随系统（默认） | 优先读取当前 Windows 用户的自动配置脚本（PAC）或已启用的静态代理，支持常见绕过规则。两者均未配置时按 HTTPS_PROXY、HTTP_PROXY 的顺序读取环境变量，支持 NO_PROXY。均未设置则直连。 |
+| 直连 | 忽略以上应用层代理。系统 VPN 或路由规则仍可能生效。 |
+| 手动指定 | 填写可信的 HTTP 或 HTTPS 代理，如 `http://127.0.0.1:7890`。请替换为自己实际使用的端口。暂不支持需要账号密码的代理、SOCKS 或仅靠自动发现的 WPAD。 |
+
+代理用于登录、清单请求和数据块下载。手动地址保存在当前用户的 `network-v1.json`，不进入问题反馈。代理可能看到连接目标。配置失败请检查设置，助手不会因代理报错而自动改用直连。
+
+助手在一次更新中为每个内容库复用成功的 HTTPS 下载节点。临时连接错误、超时和服务器故障会触发延迟重试，每个数据块最多 5 轮。遇到 401、429 或重复 403 时停止，避免反复请求。活动记录中可以查看切换情况。
+
 ## 登录与隐私
 
 ![首次打开的安全声明](docs/notice.png)
 
-- 通过本机 Steam 进程和活动用户状态显示登录提示。该提示不能证明在线授权。助手不会提取客户端凭据，也没有密码或令牌输入框。
+- 助手读取本机 Steam 进程和活动用户状态，独立授权后才能下载。不会提取客户端凭据。
+- 选择 **账号密码** 并确认后，切换到运行助手的控制台窗口，依次输入 Steam 账号名和密码，每项按回车确认。输入内容不会显示。按 Ctrl+C 或在助手页面点取消可中止。助手通过 steam-session 发起登录，不在浏览器接收密码，不保存账号名、密码或验证码。
+- 验证方式由 Steam 决定。若提示邮箱验证码，请查收邮件并按控制台提示输入。若 Steam 要求手机令牌或设备确认，仍需相应设备。若自动登录失效后出现扫码页，可取消并重新检测，再选择账号密码。
 - 实际下载使用助手独立获得的 Steam 授权。默认不保存。勾选 **记住登录** 后，助手在登录成功时通过 Windows PowerShell 调用 [DPAPI CurrentUser](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata.protect) 加密保存刷新令牌。数据通过匿名管道传递，不写入命令行。加密失败时会提示，不会改用明文。请勿在公用电脑上启用。
 - 本机文件位于 `%LOCALAPPDATA%\ARK-Update-Assistant\`。授权文件为 `session-v1.dpapi`，隐藏声明的偏好为 `notice-v1.dismissed`。偏好和授权相互独立。登录和下载需要连接 Steam 及其内容服务，助手不会向开发者发送授权、存档或日志。
-- 保存的授权属于上次在助手中扫码的账号。更换账号前，请点 **忘记登录** 删除本机副本。此操作不会撤销服务器会话。能以同一 Windows 用户权限运行的软件也可能使用该授权，务必保护电脑和系统账号。
+- 保存的授权属于上次在助手中登录的账号。更换账号前，请点 **忘记登录** 删除本机副本。此操作不会撤销服务器会话。能以同一 Windows 用户权限运行的软件也可能使用该授权，务必保护电脑和系统账号。
 - 仅在你确认更新后尝试自动登录。助手使用 [steam-user](https://github.com/DoctorMcKay/node-steam-user#renewrefreshtokens) 尝试续期。授权过期、被撤销、无法读取或 Steam 要求再次验证时可能需要扫码。网络超时不会清除正常授权。遇到 403 时，若内容服务器尚未申请授权，助手会通过 Steam 接口请求内容授权并重试一次。再次被拒请在官方客户端核对账号权限。
 - 界面仅监听 `127.0.0.1` 的随机端口。请勿分享控制台链接、二维码、验证码、登录数据或本机清单。关闭页面后，空闲服务约两分钟退出。更新过程中请保留窗口。
-- 反馈问题时只需提供版本号、步骤、出错阶段及脱敏后的界面提示。
+
+## 反馈问题
+
+点页脚 **问题反馈** 或错误提示旁的 **反馈此问题**，先查看将要带到 GitHub 的版本、阶段和错误代码。点击外链后，浏览器会打开公开仓库的 [新建 Issue 页面](https://github.com/Sylvanysc/ARK-Update-Assistant/issues/new)。请自行检查并提交。无需提供原始日志、控制台链接、二维码、登录凭据或路径。
+
+HTTP 304 表示条件请求可复用缓存，响应没有文件正文。如果在下载阶段缺少对应数据块，助手不会把空响应视为下载成功。HTTP 403 表示服务器拒绝请求。反馈时请保留 HTTP 或 Steam EResult 前缀，便于区分不同来源的错误码。
 
 ## 从源码运行
 
-使用 Windows x64、Node.js 24.x 和 npm。生成 EXE 需要 Windows SDK 的 SignTool 和系统自带的 curl。浏览器测试使用 Edge 或 Chrome，可通过 `BROWSER_EXE` 指定路径。
+使用 Windows x64、Node.js 24.16 或更高的 24.x 版本和 npm。生成 EXE 需要 Windows SDK 的 SignTool 和系统自带的 curl。浏览器测试使用 Edge 或 Chrome，可通过 `BROWSER_EXE` 指定路径。
 
 ```powershell
 npm ci --ignore-scripts

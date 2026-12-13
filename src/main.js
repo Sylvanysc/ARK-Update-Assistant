@@ -44,7 +44,15 @@ function open(controller) {
         );
       }
       if (req.headers['x-ark-page'] !== nonce) return deny();
-      if (req.method === 'POST' && req.url === '/action' && req.headers.origin === origin) {
+      if (req.method === 'POST' && req.url === '/network' && req.headers.origin === origin) {
+        if (req.headers['content-type'] !== 'application/json') return deny();
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1024) return deny();
+        }
+        controller.configure(JSON.parse(body));
+      } else if (req.method === 'POST' && req.url === '/action' && req.headers.origin === origin) {
         let body = '';
         for await (const chunk of req) {
           body += chunk;

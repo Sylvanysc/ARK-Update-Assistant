@@ -61,7 +61,8 @@ async function pack() {
     }),
   );
   execFileSync(process.execPath, ['--experimental-sea-config', 'dist/sea.json'], { stdio: 'inherit' });
-  const exe = 'dist/ARK-Update-Assistant.exe';
+  const output = 'dist/ARK-Update-Assistant.exe';
+  const exe = 'dist/build-' + process.pid + '.exe';
   fs.copyFileSync(process.execPath, exe);
   // The packaged app is unsigned. The Node.js signature covers only the original runtime.
   const sdk = path.join(process.env['ProgramFiles(x86)'], 'Windows Kits', '10', 'bin');
@@ -75,7 +76,16 @@ async function pack() {
         .map((v) => path.join(sdk, v, 'x64', 'signtool.exe'))
         .find((p) => fs.existsSync(p)));
   assert(signTool, 'Install the Windows 10/11 SDK signing tools or set SIGNTOOL.');
-  execFileSync(signTool, ['remove', '/s', exe], { stdio: 'inherit' });
+  // Windows can hold a sharing lock briefly after copying the runtime.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      execFileSync(signTool, ['remove', '/s', exe], { encoding: 'utf8', stdio: 'pipe' });
+      break;
+    } catch (err) {
+      if (attempt >= 4 || !/0x00000020/i.test(err.stdout + err.stderr)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+  }
   execFileSync(
     process.execPath,
     [
@@ -88,7 +98,8 @@ async function pack() {
     ],
     { stdio: 'inherit' },
   );
-  console.log('Built', path.resolve(exe));
+  fs.renameSync(exe, output);
+  console.log('Built', path.resolve(output));
 }
 pack().catch((e) => {
   console.error(e);

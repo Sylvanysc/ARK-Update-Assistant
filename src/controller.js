@@ -6,8 +6,12 @@ const L = require('./local'),
   E = require('./engine'),
   net = require('./connection');
 const { check } = L;
+const { version, diagnostic } = require('./diagnostics');
+const network = require('./network');
 function create(profile = require('./profile').profile()) {
   const s = {
+    version,
+    diagnostic: null,
     phase: 'scan',
     log: [],
     time: 0,
@@ -19,6 +23,22 @@ function create(profile = require('./profile').profile()) {
     alert: '',
   };
   s.noticeRequired = !s.noticeHidden;
+  function refreshRoute() {
+    try {
+      const config = profile.network();
+      s.network = { ...config, label: network.describe(config) };
+    } catch {
+      s.network = { mode: 'system', address: '', label: '设置异常，请重新保存' };
+    }
+  }
+  function configure(value) {
+    check(!s.busy && !s.noticeRequired, '请在空闲时设置网络。');
+    const config = network.normalize(value);
+    profile.saveNetwork(config);
+    refreshRoute();
+    log('网络设置已保存 · ' + s.network.label);
+  }
+  refreshRoute();
   let g, plan, ctx;
   function log(text) {
     s.log.unshift({ at: new Date().toLocaleTimeString('zh-CN', { hour12: false }), text });
@@ -32,6 +52,7 @@ function create(profile = require('./profile').profile()) {
     log(msg);
   }
   function reset() {
+    s.diagnostic = null;
     s.done = { download: 0, patch: 0, verify: 0, old: 0 };
     s.depot = null;
     s.paused = false;
@@ -40,6 +61,7 @@ function create(profile = require('./profile').profile()) {
   }
   function scan() {
     reset();
+    refreshRoute();
     s.saved = profile.saved();
     s.install = null;
     s.totals = null;
@@ -101,7 +123,7 @@ function create(profile = require('./profile').profile()) {
       }
     };
   }
-  async function update(remember) {
+  async function update(remember, method) {
     s.alert = '';
     const { jobs, totals } = plan;
     s.steam = L.client();
@@ -137,9 +159,17 @@ function create(profile = require('./profile').profile()) {
         '上次计划与当前版本不一致，请用 Steam 修复',
       );
       E.validateSource(g, jobs, s.recovery);
+      const route = network.resolveRoute(profile.network());
+      s.network.label = route.label;
+      log('本次网络 · ' + route.label);
+      ctx.network = network.activate(route);
       phase(
         'auth',
-        remember && profile.saved() ? '正在使用助手保存的授权自动登录。' : '等待 Steam Guard 扫码授权。',
+        method === 'password'
+          ? '请切换到助手控制台登录。'
+          : remember && profile.saved()
+            ? '正在使用助手保存的授权自动登录。'
+            : '等待 Steam Guard 扫码授权。',
       );
       const client = await net.signIn(
         ctx,
@@ -149,6 +179,7 @@ function create(profile = require('./profile').profile()) {
         {
           profile,
           remember,
+          method,
           report(message, warn) {
             s.saved = profile.saved();
             if (warn) s.alert = message;
@@ -161,7 +192,7 @@ function create(profile = require('./profile').profile()) {
       await gate();
       phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
       E.checkRemote(g, jobs, await net.metadata(client, g));
-      const fetch = net.downloader(client);
+      const fetch = net.downloader(client, { report: log });
       await gate();
       phase('download', '正在下载并校验增量数据。');
       await E.prefetch(g, jobs, fetch, counter('download'), gate);
@@ -191,6 +222,7 @@ function create(profile = require('./profile').profile()) {
       }
       phase('verify', '正在逐文件核对新版本哈希，请保持程序运行。');
       await E.verifyNew(g, jobs, counter('verify'));
+      phase('commit', '校验通过，正在提交安装记录。请保持程序运行。');
       E.commit(g, jobs, record);
       s.install.build = g.target;
       s.recovery = false;
@@ -207,6 +239,7 @@ function create(profile = require('./profile').profile()) {
       s.qr = null;
       s.authorized = false;
       net.logout(ctx);
+      ctx.network?.close();
       s.saved = profile.saved();
       ctx = null;
       fs.unlinkSync(lock);
@@ -217,11 +250,10 @@ function create(profile = require('./profile').profile()) {
     try {
       await fn();
     } catch (e) {
-      const wasWrite = ['patch', 'verify'].includes(s.phase);
-      phase(
-        'error',
-        net.friendly(e) + (wasWrite ? ' 请勿启动游戏。重新检测并恢复，或使用 Steam 修复。' : ''),
-      );
+      const wasWrite = ['patch', 'verify', 'commit'].includes(s.phase);
+      s.diagnostic = diagnostic(s.phase, e);
+      const reason = net.friendly(e, s.phase);
+      phase('error', reason + (wasWrite ? ' 请勿启动游戏。重新检测并恢复，或使用 Steam 修复。' : ''));
     } finally {
       s.busy = false;
     }
@@ -263,9 +295,18 @@ function create(profile = require('./profile').profile()) {
       });
       return;
     }
-    if ((key === 'start' || key === 'start-remember') && s.phase === 'ready' && plan) {
+    if (
+      ['start', 'start-remember', 'start-pw', 'start-pw-save'].includes(key) &&
+      s.phase === 'ready' &&
+      plan
+    ) {
       check(!s.noticeRequired, '请先阅读安全声明');
-      void task(() => update(key === 'start-remember'));
+      void task(() =>
+        update(
+          key === 'start-remember' || key === 'start-pw-save',
+          key.startsWith('start-pw') ? 'password' : 'qr',
+        ),
+      );
       return;
     }
     if (key === 'steam') {
@@ -274,6 +315,6 @@ function create(profile = require('./profile').profile()) {
     }
     throw Error('当前状态不支持此操作');
   }
-  return { state: s, action };
+  return { state: s, action, configure };
 }
 module.exports = { create };

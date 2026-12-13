@@ -40,6 +40,7 @@ const titles = {
   old: '检查原始文件',
   patch: '正在原地写入',
   verify: '正在验证新版本',
+  commit: '正在提交安装记录',
   finished: '更新已完成',
   error: '任务已停止',
 };
@@ -83,24 +84,120 @@ function detail() {
     $('content').append(row);
   }
 }
+function networkSettings() {
+  if (sim || !actual?.network || actual.busy) return;
+  modal('network', '网络设置');
+  const current = actual.network;
+  const choices = element('div', '', 'methods');
+  const help = element('p', '', 'methodHint');
+  const input = element('input', '', 'proxyAddress');
+  input.type = 'text';
+  input.id = 'proxyAddress';
+  input.placeholder = 'http://127.0.0.1:7890';
+  input.setAttribute('aria-label', '手动代理地址');
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.maxLength = 300;
+  input.value = current.address;
+  const warning = element('div', '', 'proxyError');
+  warning.setAttribute('role', 'alert');
+  note('当前连接方式 · ' + current.label);
+  $('content').append(choices, help, input, warning);
+  const hints = {
+    system:
+      '优先读取 Windows 的自动配置脚本或已启用的代理。未设置时读取 HTTPS_PROXY、HTTP_PROXY，没有代理则直连。',
+    direct: '本次选择将用于后续更新，助手不使用系统或环境变量代理。',
+    manual: '填写可信的 HTTP 或 HTTPS 代理地址。请勿填写账号、密码、路径或参数。',
+  };
+  let mode = current.mode;
+  function choose(value) {
+    mode = value;
+    input.hidden = value !== 'manual';
+    help.textContent = hints[value];
+    warning.textContent = '';
+    for (const b of choices.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+  }
+  for (const [key, label] of [
+    ['system', '跟随系统'],
+    ['direct', '直连'],
+    ['manual', '手动指定'],
+  ]) {
+    const b = element('button', label);
+    b.dataset.mode = key;
+    b.onclick = () => choose(key);
+    choices.append(b);
+  }
+  choose(mode);
+  note(
+    '仅影响助手的 Steam 登录、清单请求和下载。不会修改 Windows 或 Steam 设置。手动地址仅存本机，更新期间不可切换。',
+  );
+  const save = button('保存网络设置', async () => {
+    save.disabled = true;
+    try {
+      const res = await fetch('/network', {
+        method: 'POST',
+        headers: { 'X-ARK-Page': token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, address: mode === 'manual' ? input.value.trim() : '' }),
+      });
+      if (!res.ok) throw Error();
+      actual = await res.json();
+      if (dialog === 'network') close();
+      paint(actual);
+    } catch {
+      warning.textContent = '无法保存，请检查代理地址、目录权限与当前任务状态。';
+    } finally {
+      save.disabled = false;
+    }
+  });
+}
+$('network').onclick = networkSettings;
+function feedback() {
+  modal('feedback', '反馈问题');
+  const info = actual?.diagnostic;
+  const stage = info?.stage || titles[actual?.phase] || '界面或启动';
+  const code = info?.code || '无错误码';
+  const version = actual?.version || '未知';
+  const summary = ['助手版本　' + version, '发生阶段　' + stage, '错误代码　' + code].join('\n');
+  note('将前往公开的 GitHub Issues。下列信息会预填到草稿中，提交前仍可编辑。');
+  $('content').append(element('pre', summary, 'summary'));
+  note('请补充复现步骤。不要上传原始日志、路径、账号、密码、验证码、二维码或控制台链接。');
+  const dest = new URL('https://github.com/Sylvanysc/ARK-Update-Assistant/issues/new');
+  dest.searchParams.set('title', '[反馈] ' + stage + ' · ' + code);
+  dest.searchParams.set(
+    'body',
+    summary +
+      '\n\n### 操作步骤\n\n### 实际现象与预期结果\n\n<!-- 公开反馈前请删除账号、凭据、本机路径等隐私信息。 -->',
+  );
+  const link = element('a', '前往 GitHub 填写反馈 ↗', 'issueLink');
+  link.href = dest.href;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  $('content').append(link);
+}
+$('feedback').onclick = $('reportError').onclick = feedback;
 function authorize() {
   modal('confirm', '确认更新本机 ARK');
-  note('本次将处理已安装内容的变更文件。请先正常退出游戏和 Steam 客户端，并另外备份重要数据。');
-  const saved = actual.saved;
+  note('请先备份存档，正常退出游戏和 Steam 客户端。');
+  const saved = (sim || actual).saved;
+  if (sim) note('演示模式 · 不会保存授权或连接 Steam。');
+  let password = false;
+  const qrMethod = element('button', '扫码登录'),
+    pwMethod = element('button', '账号密码');
+  const methodHint = element('p', '', 'methodHint');
   const remember = element('input', '');
   remember.type = 'checkbox';
   remember.id = 'remember';
   if (saved) note('将用上次保存的助手授权自动登录。若要更换账号，请先关闭此窗口并点击「忘记登录」。');
   else {
+    const choices = element('div', '', 'methods');
+    choices.append(qrMethod, pwMethod);
+    $('content').append(choices, methodHint);
     const saveLabel = element('label', '', 'saveChoice');
     saveLabel.append(remember, document.createTextNode('记住登录 · 仅限个人电脑'));
     $('content').append(saveLabel);
-    note(
-      '勾选后，首次扫码成功将用 Windows 当前用户加密保存助手授权。下次确认更新时自动登录。不勾选则仅限本次使用。',
-    );
+    note('可用 Windows 加密保存助手授权，供下次自动登录。助手不保存账号密码和验证码。');
   }
-  note('助手不读取 Steam 客户端令牌。若手机提示异常登录或信息不符，请取消。');
-  note('写入开始后不能暂停。意外中断可能需要修复游戏或重新下载。请接通电源并保持程序运行。');
+  note('如遇异常登录提示，请取消。写入开始后不能暂停，中断可能需要修复或重新下载。');
   const label = element('label', ''),
     box = element('input', '');
   box.type = 'checkbox';
@@ -108,27 +205,99 @@ function authorize() {
   $('content').append(label);
   const b = button(saved ? '自动登录并更新' : '继续到 Steam Guard', () => {
     close();
-    send(saved || remember.checked ? 'start-remember' : 'start');
+    if (sim && password) {
+      modal('demo-password', '账号密码登录演示');
+      note('实际登录会在助手控制台提示输入账号名、密码和 Steam 要求的验证信息。演示不收集任何输入。');
+      button('模拟登录成功', () => {
+        sim.phase = 'auth';
+        sim.busy = true;
+        startDemoDownload();
+      });
+    } else if (sim) previewQr();
+    else if (password) send(remember.checked ? 'start-pw-save' : 'start-pw');
+    else send(saved || remember.checked ? 'start-remember' : 'start');
   });
+  function choose(pw) {
+    password = pw;
+    qrMethod.setAttribute('aria-pressed', String(!pw));
+    pwMethod.setAttribute('aria-pressed', String(pw));
+    methodHint.textContent = pw
+      ? '继续后请切换到助手控制台，依次输入账号名和密码。输入不回显。验证方式由 Steam 决定，可能仍需手机。'
+      : '请用手机 Steam 扫码，核对设备和登录地点后确认。';
+    b.textContent = pw ? '前往控制台登录' : '继续到 Steam Guard';
+    box.checked = false;
+    b.disabled = true;
+  }
+  qrMethod.onclick = () => choose(false);
+  pwMethod.onclick = () => choose(true);
+  if (!saved) choose(false);
   b.disabled = true;
   box.onchange = () => {
     b.disabled = !box.checked;
   };
 }
+function sampleCode() {
+  // Decorative placeholder only. No login URL or encoded data.
+  const canvas = element('canvas', '');
+  canvas.width = canvas.height = 282;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, 282, 282);
+  let seed = 119;
+  for (let y = 0; y < 41; y++)
+    for (let x = 0; x < 41; x++) {
+      seed = (seed * 16807) % 2147483647;
+      const dx = Math.min(x, 40 - x),
+        dy = Math.min(y, 40 - y);
+      const marker = dx < 8 && dy < 8 && (x < 8 || y < 8);
+      const r = Math.max(Math.abs(dx - 3), Math.abs(dy - 3));
+      if (marker ? r === 3 || r < 2 : seed % 2) {
+        ctx.fillStyle = '#182826';
+        ctx.fillRect(18 + 6 * x, 18 + 6 * y, 6, 6);
+      }
+    }
+  canvas.setAttribute('aria-label', '演示图案，无登录功能');
+  return canvas;
+}
+function previewQr() {
+  if (!sim || sim.phase !== 'ready') return;
+  sim.phase = 'auth';
+  sim.message = '等待 Steam Guard 扫码授权。';
+  sim.busy = true;
+  paint(sim);
+  qr(sim);
+}
 function qr(s) {
   if (dialog === 'qr') return;
+  const preview = !!sim;
   modal('qr', 'Steam Guard 授权');
-  if (s.qr) {
+  const layout = element('div', '', 'qrLayout'),
+    code = element('div', '', 'qrCode'),
+    guide = element('div', '', 'qrGuide');
+  if (preview) code.append(sampleCode(), element('strong', '演示码 · 无法登录'));
+  else if (s.qr) {
     const image = element('img', '');
     image.alt = 'Steam Guard 授权二维码';
     image.src = s.qr;
-    $('content').append(image);
+    code.append(image);
   }
-  note('请用手机 Steam 核对登录请求。若提示异常，请取消。不要转发此二维码或验证码。');
-  button('取消登录', () => {
+  guide.append(
+    element('h3', '用手机 Steam 扫码'),
+    element('p', '打开 Steam 手机应用，进入「Steam 令牌」扫描此二维码。', 'scanHow'),
+    element('p', '扫码确认后，ARK 更新助手将登录你的 Steam 账号并开始下载游戏更新。', 'scanWhy'),
+  );
+  layout.append(code, guide);
+  $('content').append(layout);
+  note('请核对手机上的设备和登录地点。若提示异常，请取消登录。请勿转发二维码或验证码。');
+  const actions = element('div', '', 'qrActions');
+  const cancel = button('取消登录', () => {
     close();
-    send('cancel');
+    if (preview) demo();
+    else send('cancel');
   });
+  actions.append(cancel);
+  if (preview) actions.append(button('模拟扫码成功', startDemoDownload));
+  $('content').append(actions);
 }
 function bind(id, title, fn) {
   const b = $(id);
@@ -159,6 +328,13 @@ function paint(s) {
     d = s.done || {},
     items = g?.depots || [];
   $('banner').hidden = !sim;
+  text('appVersion', 'ARK Update Assistant · ' + (actual?.version || '预览版'));
+  $('feedback').disabled = !!sim;
+  $('network').disabled = !!sim || s.busy;
+  text('network', sim ? '网络 · 演示' : (s.network?.label || '网络设置') + ' ⚙');
+  $('failure').hidden =
+    !!sim || !['blocked', 'error', 'missing'].includes(p) || s.diagnostic?.code === 'CANCELLED';
+  text('fault', s.diagnostic ? s.diagnostic.stage + ' · ' + s.diagnostic.code : titles[p]);
   $('demo').disabled = s.busy && !sim;
   $('demo').textContent = sim ? '退出演示' : '体验演示';
   $('quit').disabled = !!sim || s.busy;
@@ -181,8 +357,15 @@ function paint(s) {
   text('warning', s.alert || '');
   text('disk', g ? '安装于 ' + g.volume.slice(0, 2).toUpperCase() : '未检测到安装盘');
   if (!s.qr) seen = '';
-  if (dialog === 'qr' && (!s.qr || p !== 'auth')) close();
-  if (sim) {
+  if (dialog === 'qr' && ((!sim && !s.qr) || p !== 'auth')) close();
+  $('previewQr').hidden = !sim || p !== 'ready';
+  if (sim && p === 'ready') {
+    bind('main', '授权并更新', authorize);
+    bind('alt', '重新检测', demo);
+  } else if (sim && p === 'auth') {
+    bind('main', '显示二维码', () => qr(s));
+    bind('alt', '取消', demo);
+  } else if (sim) {
     bind(
       'main',
       p === 'finished'
@@ -216,7 +399,7 @@ function paint(s) {
     bind('main', s.paused ? '继续下载' : '暂停下载', () => send('pause'));
     bind('alt', '取消下载', () => send('cancel'));
   } else if (s.busy) {
-    bind('main', ['patch', 'verify'].includes(p) ? '请保持程序运行' : '正在检查…', null);
+    bind('main', ['patch', 'verify', 'commit'].includes(p) ? '请保持程序运行' : '正在检查…', null);
     bind('alt', ['old', 'metadata'].includes(p) ? '取消' : '', () => send('cancel'));
   } else {
     bind('main', '重新检测', () => send('scan'));
@@ -318,11 +501,11 @@ function demo() {
     counts: { download: [1.2, 0.2, 0.03, 0.27][i] * GiB },
   }));
   sim = {
-    phase: 'download',
-    message: '正在演示增量下载，可试用暂停和继续。',
+    phase: 'ready',
+    message: '已生成本机更新计划，请退出 Steam 和游戏，再授权下载。',
     steam: {},
     authorized: false,
-    busy: true,
+    busy: false,
     install: {
       build: '示例 A',
       target: '示例 B',
@@ -341,8 +524,16 @@ function demo() {
     },
     done: {},
     log: [],
-    depot: 2399831,
+    depot: null,
   };
+  paint(sim);
+}
+function startDemoDownload() {
+  if (!sim || sim.phase !== 'auth') return;
+  close();
+  sim.authorized = true;
+  sim.message = '正在演示增量下载，可试用暂停和继续。';
+  const depots = sim.install.depots;
   let tick = 8;
   function draw() {
     if (sim.paused) return;
@@ -359,6 +550,7 @@ function demo() {
     if (!key) {
       clearInterval(frame);
       sim.busy = false;
+      sim.authorized = false;
       sim.depot = null;
     } else {
       sim.done[key] = sim.totals[key] * (((tick % 40) + 1) / 40);
@@ -406,16 +598,35 @@ $('forget').onclick = () => {
 let initialized = false;
 const notice = $('notice'),
   reading = $('reading'),
+  understood = $('understood'),
   dismiss = $('dismiss');
+let lastAttempt = null;
+for (const gate of document.querySelectorAll('.readGate')) {
+  gate.onclick = () => {
+    if (!gate.querySelector('button').disabled) return;
+    const now = performance.now();
+    if (lastAttempt !== null && now - lastAttempt < 2000) {
+      text('readHint', '你确定你看完了？');
+      $('readHint').classList.add('reminder');
+    }
+    lastAttempt = now;
+  };
+}
+$('previewQr').onclick = previewQr;
 function showNotice() {
   if (notice.open) return;
+  lastAttempt = null;
+  understood.disabled = true;
+  $('readHint').classList.remove('reminder');
   dismiss.disabled = !actual.noticeHidden;
   dismiss.textContent = actual.noticeHidden ? '恢复每次显示' : '不再显示';
   $('exitNotice').hidden = !actual.noticeRequired;
   $('exitNotice').disabled = !!actual.busy;
   text(
     'readHint',
-    actual.noticeHidden ? '启动时已隐藏，可随时恢复。' : '向下滚动到底部，即可选择「不再显示」。',
+    actual.noticeHidden
+      ? '启动时已隐藏。请滚动到底部后确认阅读。'
+      : '请向下滚动到底部，解锁「不再显示」和「我已了解」。',
   );
   $('readProgress').value = 0;
   notice.showModal();
@@ -426,9 +637,10 @@ reading.onscroll = () => {
   const limit = reading.scrollHeight - reading.clientHeight;
   if (!notice.open || limit <= 0) return;
   $('readProgress').value = (100 * reading.scrollTop) / limit;
-  if (dismiss.disabled && reading.scrollTop > 0 && reading.scrollTop >= limit - 1) {
-    dismiss.disabled = false;
-    text('readHint', '已到达底部，可选择下次不再显示。');
+  if (understood.disabled && reading.scrollTop > 0 && reading.scrollTop >= limit - 1) {
+    understood.disabled = dismiss.disabled = false;
+    $('readHint').classList.remove('reminder');
+    text('readHint', '已到达底部，可以确认阅读。');
   }
 };
 async function setNotice(key) {
@@ -444,7 +656,9 @@ notice.oncancel = (e) => {
   if (actual.noticeRequired) e.preventDefault();
 };
 $('review').onclick = showNotice;
-$('understood').onclick = () => setNotice('notice-once');
+understood.onclick = () => {
+  if (!understood.disabled) setNotice('notice-once');
+};
 dismiss.onclick = () => {
   if (!dismiss.disabled) setNotice(actual.noticeHidden ? 'notice-reset' : 'notice-hide');
 };
@@ -458,7 +672,7 @@ $('help').onclick = () => {
   modal('help', '使用与隐私');
   note('1. 先在 Steam 下载页检查 ARK 更新。助手读取公开分支的本机安装记录、已安装 DLC 和缓存清单。');
   note(
-    '2. 出现完整计划后，备份存档，正常退出 Steam 和游戏。首次扫码前可选择记住登录。助手不读取 Steam 客户端的登录令牌。',
+    '2. 备份存档，退出 Steam 和游戏。扫码或在助手控制台使用账号密码登录。可选择记住授权。助手不读取 Steam 客户端的登录令牌。',
   );
   note('3. 下载时可暂停。写入开始后请保持电脑供电，不要启动 Steam。完成后重新打开 Steam。');
   note(
