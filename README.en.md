@@ -1,0 +1,121 @@
+# ARK Update Assistant
+
+[简体中文](README.md) · **English**
+
+Short on disk space for an **ARK: Survival Ascended** update? This portable Windows x64 app reads the update queued by Steam, estimates how much free space you need, and can patch existing game files in place. It plans the update around the base game and the DLC you have installed.
+
+**[Download the Windows x64 ZIP](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.3.0-preview.1/ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.3.0-preview.1)
+
+> [!WARNING]
+> **Back up `ShooterGame\Saved` outside the game folder before updating.** The assistant overwrites game files without keeping a full rollback copy. A power failure, forced shutdown, or failed verification may require a repair or a fresh download through Steam.
+>
+> Version `v0.3.0-preview.1` is an unsigned community preview. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
+
+The interface is in Simplified Chinese. This guide pairs each action with the label you'll see on screen.
+
+![ARK Update Assistant showing a sample update plan, progress bars and disk space estimates](docs/preview.png)
+
+## Can I use it for this update?
+
+You need an existing Steam installation of ARK on the **public branch** and a Steam account with access to the installed content. Steam must have queued the update and saved both sets of file manifests and the patch metadata locally.
+
+This preview handles changes to existing files. Use the Steam client for first installs, patches that add, remove or rename files, and installations with redirected paths. If Steam changes the target build or the assistant can't verify the manifests or account access, it stops.
+
+## Get started
+
+Before running the app, open PowerShell in the download folder and compare the result of this command with `SHA256SUMS.txt` on the release page.
+
+```powershell
+Get-FileHash .\ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip -Algorithm SHA256
+```
+
+### Try the demo
+
+1. Extract the ZIP and run `ARK-Update-Assistant.exe`. No Node.js installation is required. Keep the console open while you use the local page in your default browser.
+2. Read the safety notice and scroll to the bottom. Click **我已了解** (I understand) to dismiss it for this session or **不再显示** (Don't show again) to save that preference. Reopen **安全声明** (Safety notice) in the footer to change it later.
+3. Select **体验演示** (Try demo) → **预览扫码页** (Preview QR screen) → **模拟扫码成功** (Simulate approval). You can try pausing and resuming without signing in, downloading game data or changing game files. Select **退出演示** (Exit demo) when you're done.
+
+## Update your game
+
+1. **Close the game and back up your saves.** In Steam, open Downloads, let Steam attempt the ARK update, then pause it. This gives Steam a chance to write the update metadata.
+2. **Exit Steam completely.** In the assistant, click **重新检测** (Scan again). If it shows no pending update, that describes the local records. Check Steam Downloads again if you expected a patch.
+3. **Review the plan.** Check the current and target builds, the affected maps, and **建议预留** (Recommended free space) on the game drive. If the plan is incomplete, refresh it through Steam or let Steam finish the update.
+4. **Sign in and confirm.** Click **授权并更新** (Authorize and update) or **开始更新** (Start update) if you saved a session. Review the warning, choose a sign-in method if prompted, and confirm only if you are ready to update. After sign-in, the assistant checks the build and depot manifest IDs against Steam.
+5. **Keep the console open and the computer powered on.** You can use **暂停下载** (Pause download) and **继续下载** (Resume download) during the download phase. Once writing begins, you can't pause or cancel. Keep Steam and ARK closed until you see **更新已完成** (Update complete).
+
+### How much space do I need?
+
+A small download can change a large archive. The assistant compares the old and new manifests, leaves matching chunks in place, moves reusable chunks locally and downloads missing chunks. It orders writes so that a move doesn't destroy data needed by a later step. After writing, it checks the updated files against the expected hashes before updating Steam's installation records.
+
+| Panel value | How to read it |
+| --- | --- |
+| Recommended free space | Uncompressed cache for new chunks + growth of individual files + a 2 GiB safety margin. The estimate changes with each patch. |
+| Download | Compressed bytes from the manifests. Progress includes verified chunks reused from cache, so actual network traffic can be lower. |
+| Write and verify | Bytes processed on disk. You don't need that much additional free space. |
+
+The assistant stores cached chunks, recovery markers and copies of Steam's installation and patch metadata under `steamapps/.ark-update-assistant/2399830/` in the game library. It removes the downloaded chunks after success. **These backups do not include your saves or a full game copy.** Use only trusted local Steam libraries. The assistant does not independently verify manifest signatures.
+
+## Sign-in and privacy
+
+The assistant detects whether Steam is running and whether a user is active. It obtains its own authorization from Steam without extracting the desktop client's credentials. The interface listens on a random port on `127.0.0.1`. Game files are processed locally. Sign-in and downloads connect to Steam and its content servers. The assistant does not send tokens, saves or logs to the developer.
+
+| Control | What to do |
+| --- | --- |
+| **扫码登录** (QR sign-in) | Scan with the Steam mobile app. Check the device and location before approving. Cancel any unexpected sign-in request. |
+| **账号密码** (Account and password) | Switch to the assistant's console. Enter your Steam account name and password, pressing Enter after each. Input stays hidden. Follow Steam's verification prompts. Steam may still require a phone or email code. Press Ctrl+C during credential entry to cancel. |
+| **记住登录** (Remember sign-in) | Optional and off by default. On a personal PC, this lets the assistant try the previous account after you confirm another update. |
+| **忘记登录** (Forget sign-in) | Remove the local authorization before switching accounts. This does not revoke the session on Steam's servers. |
+
+The assistant does not store your account name, password or verification codes. If you opt in, it protects the refresh token using [Windows DPAPI](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata.protect) for the current Windows user. If encryption fails, it won't save a plaintext copy. Other programs running as the same Windows user may be able to use that authorization. Avoid saving it on a shared PC.
+
+The assistant keeps `session-v1.dpapi` (saved authorization), `notice-v1.dismissed` (notice preference) and `network-v1.json` (network settings) under `%LOCALAPPDATA%\ARK-Update-Assistant\`. An expired or revoked session may require signing in again. Never share the local console URL, a login QR code, verification codes or session files.
+
+## Network settings
+
+Use the gear icon in the status bar while no task is running. Settings apply to this assistant's sign-in, manifest requests and downloads. They leave Windows and Steam settings unchanged.
+
+| Mode | Behavior |
+| --- | --- |
+| **跟随系统** (System, default) | Uses the current Windows user's PAC script or enabled manual proxy and common bypass rules. If neither is configured, checks `HTTPS_PROXY`, then `HTTP_PROXY`, with `NO_PROXY` support. Otherwise connects directly. |
+| **直连** (Direct) | Ignores application proxy settings. VPNs and system routing may still apply. |
+| **手动指定** (Manual) | Enter a trusted HTTP or HTTPS proxy, such as `http://127.0.0.1:7890`, using your actual port. Authenticated proxies, SOCKS and WPAD-only discovery are unsupported. |
+
+A proxy may see connection destinations. If proxy setup fails, check the address and port. The assistant won't silently switch to a direct connection.
+
+## Recovery and troubleshooting
+
+| Symptom | Next step |
+| --- | --- |
+| Download stopped | Retry the same plan. The assistant checks cached chunks before reusing them. Temporary network and server errors can trigger up to five attempts per chunk across download servers. |
+| Writing was interrupted | Keep Steam and ARK closed. Reopen the assistant, scan again and choose **恢复更新** (Recover update) if offered. If the manifests changed or recovery fails, use Steam to verify the game files. A fresh download may be necessary. |
+| HTTP 304 | The response has no file body. A missing chunk cannot be recovered from that response alone. Retry and report the failure if it persists. |
+| HTTP 401 or 403 | Check that the signed-in account has access to the game and affected DLC in Steam. On a 403, the assistant requests content authorization once if it hasn't already done so for that server. It stops on another refusal. |
+| HTTP 429 | Wait before trying again. The service is rate-limiting requests. |
+
+Choose **问题反馈** (Report a problem) or **反馈此问题** (Report this error) to review the version, update stage and error code before opening a [public GitHub issue](https://github.com/Sylvanysc/ARK-Update-Assistant/issues/new). You decide whether to submit it. Keep the `HTTP` or `Steam EResult` prefix. Omit raw logs, account details, local paths and authentication data.
+
+## Run from source
+
+Use Windows x64, Node.js 24.16 or later in the 24.x series, and npm.
+
+```powershell
+npm ci --ignore-scripts
+npm test
+npm start
+```
+
+Close the assistant before building. The build requires Windows SDK SignTool and curl. UI tests use Edge or Chrome. Set `BROWSER_EXE` to override the browser path.
+
+```powershell
+npm run build
+node tools/ui-test.js
+.\tools\package.ps1
+```
+
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist`.
+
+## Credits and license
+
+The in-place chunk scheduler, parts of the test suite and packaging approach are based on [Swintec/steam-inplace-patcher](https://github.com/Swintec/steam-inplace-patcher/tree/439986247c3f7c89ec3f74922bc728c162c89224). This project uses the [ISC license](LICENSE). Release archives include notices for Node.js and runtime dependencies.
+
+This independent community project is unaffiliated with Valve, Steam or Studio Wildcard. Use it only for games and DLC you are authorized to access.

@@ -1,5 +1,7 @@
 # ARK 更新助手
 
+**简体中文** · [English](README.en.md)
+
 为 Windows x64 上的 Steam 版《方舟：生存飞升》准备的中文免安装工具。在游戏盘空间有限时，先看本次更新要下载多少、需要多少临时空间，再决定是否原地更新。
 
 **[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.3.0-preview.1/ARK-Update-Assistant-v0.3.0-preview.1-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.3.0-preview.1)
