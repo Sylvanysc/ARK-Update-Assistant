@@ -1,0 +1,30 @@
+{
+  "name": "ark-update-assistant",
+  "version": "0.1.0-preview.1",
+  "private": true,
+  "description": "Local Windows update assistant for ARK: Survival Ascended",
+  "author": "Sylvanysc",
+  "license": "ISC",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node tests/schedule.js && node tests/crypto.js && node --test tests/*.test.js",
+    "build": "node tools/build.js"
+  },
+  "dependencies": {
+    "qrcode": "1.5.4",
+    "steam-session": "1.9.4",
+    "steam-user": "5.3.0"
+  },
+  "overrides": {
+    "adm-zip": "0.6.1",
+    "protobufjs": "7.6.6"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "postject": "1.0.0-alpha.6",
+    "playwright-core": "1.57.0"
+  }
+}
