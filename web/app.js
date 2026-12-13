@@ -84,6 +84,7 @@ const titles = {
   ready: '有可用更新',
   blocked: '还需要一点准备',
   auth: '等待 Steam 授权',
+  review: '等待确认更新',
   metadata: '核对内容清单',
   download: '正在下载增量数据',
   old: '检查原始文件',
@@ -224,9 +225,105 @@ function feedback() {
   $('content').append(link);
 }
 $('feedback').onclick = $('reportError').onclick = feedback;
+const demoChannel = new BroadcastChannel('ark-demo-progress');
+function broadcastDemo() {
+  if (!sim) return;
+  const { phase, done, speed, paused, totals, trace } = sim;
+  demoChannel.postMessage({ language, phase, done, speed, paused, totals, trace });
+}
+demoChannel.onmessage = broadcastDemo;
+setInterval(broadcastDemo, 1800);
+$('terminal').onclick = () => {
+  const tab = window.open(sim ? '/terminal#demo' : '/terminal', '_blank');
+  if (!tab) window.alert(tr('请允许本机页面打开新标签页。'));
+};
+
+const backupErrors = {
+  folder: '请选择游戏目录以外的本机文件夹，不能使用链接或重定向目录。',
+  running: '请先关闭 ARK，再备份存档。',
+  empty: '未找到可备份的存档，请检查游戏目录。',
+  link: '发现链接或特殊文件，备份已停止。',
+  space: '备份盘空间不足，请另选文件夹。',
+  changed: '存档已变化或校验失败，请退出游戏后重试。',
+  preference: '副本已校验，但未能记住文件夹。',
+  failed: '备份未完成。请检查文件夹权限和剩余空间后重试。',
+};
+let reviewShown = false;
+function showBackup(review) {
+  modal(review ? 'review' : 'backup', review ? '更新前备份' : '备份存档');
+  if (review) {
+    reviewShown = true;
+    note('已通过 Steam 授权，尚未开始更新。正常更新不会改写存档，仍建议先备份。');
+  }
+  note(sim ? '演示模式 · 仅模拟备份，不会写入文件。' :
+    '请先退出游戏。每次单独保存地图、角色、跨图数据和配置，跳过缓存与日志。备份可能包含私人设置，请妥善保管。');
+  const content = $('content');
+  const folder = element('div', '', 'backupFolder');
+  folder.id = 'backupPath';
+  content.append(folder);
+  const group = element('div', '', 'backupTools');
+  const choose = button('选择文件夹', () => send('choose-folder'));
+  choose.id = 'pickFolder';
+  const save = button(sim ? '模拟备份' : '立即备份', () => {
+    if (!sim) return send('backup');
+    sim.backup.status = 'verified';
+    paint(sim);
+  });
+  save.id = 'saveNow';
+  group.append(choose, save);
+  content.append(group);
+  const status = element('p', '', 'backupStatus');
+  status.id = 'backupStatus';
+  status.setAttribute('role', 'status');
+  content.append(status);
+  if (review) {
+    const label = element('label', '');
+    const skip = element('input', '');
+    skip.type = 'checkbox';
+    skip.id = 'skipBackup';
+    skip.onchange = () => refreshBackup(sim || actual);
+    label.append(skip, document.createTextNode(tr('本次跳过备份，我已了解风险')));
+    content.append(label);
+    const start = button('确认更新', () => {
+      start.disabled = true;
+      if (sim) startDemoDownload();
+      else send(skip.checked ? 'confirm-skip' : 'confirm-update');
+    });
+    start.id = 'confirmUpdate';
+    const cancel = button('取消本次更新', () => sim ? demo() : send('cancel'));
+    cancel.id = 'cancelReview';
+  }
+  refreshBackup(sim || actual);
+}
+function refreshBackup(s) {
+  const b = s.backup;
+  const lock = ['choosing', 'copying'].includes(b.status);
+  const ok = b.status === 'verified';
+  const skip = $('skipBackup');
+  if (skip) {
+    if (ok || lock) skip.checked = false;
+    skip.disabled = lock || ok;
+    skip.parentElement.hidden = ok;
+    $('confirmUpdate').disabled = lock || (!ok && !skip.checked);
+    $('cancelReview').disabled = lock;
+  }
+  $('pickFolder').disabled = lock || !!sim || !!skip?.checked;
+  $('saveNow').disabled = lock || !!skip?.checked;
+  $('backupPath').textContent = b.folder || tr('首次备份请选择保存位置');
+  const status = $('backupStatus');
+  status.className = 'backupStatus ' + b.status;
+  const r = b.result;
+  status.textContent = ok
+    ? tr('备份完成，校验通过') + (r ? ' · ' + bytes(r.bytes) + '\n' + r.name : '')
+    : b.status === 'choosing' ? tr('请在 Windows 窗口中选择文件夹…')
+    : b.status === 'copying' ? tr('正在复制并校验…') + (b.progress ? ' ' + b.progress.count + ' / ' + b.progress.files : '')
+    : '';
+  if (b.error) status.textContent += ' ' + tr(backupErrors[b.error] || backupErrors.failed);
+}
+$('backup').onclick = () => showBackup(false);
 function authorize() {
-  modal('confirm', '确认更新本机 ARK');
-  note('请先备份存档，正常退出游戏和 Steam 客户端。');
+  modal('confirm', '授权登录 Steam');
+  note('请正常退出游戏和 Steam 客户端。登录后可先备份存档，确认后才会更新。');
   const saved = (sim || actual).saved;
   if (sim) note('演示模式 · 不会保存授权或连接 Steam。');
   let password = false;
@@ -250,9 +347,9 @@ function authorize() {
   const label = element('label', ''),
     box = element('input', '');
   box.type = 'checkbox';
-  label.append(box, document.createTextNode(tr('我已了解风险，确认授权并执行更新')));
+  label.append(box, document.createTextNode(tr('我已了解风险，同意授权登录')));
   $('content').append(label);
-  const b = button(saved ? '自动登录并更新' : '继续到 Steam Guard', () => {
+  const b = button(saved ? '使用已保存的授权' : '继续到 Steam Guard', () => {
     close();
     if (sim && password) {
       modal('demo-password', '账号密码登录演示');
@@ -260,7 +357,7 @@ function authorize() {
       button('模拟登录成功', () => {
         sim.phase = 'auth';
         sim.busy = true;
-        startDemoDownload();
+        demoReview();
       });
     } else if (sim) previewQr();
     else if (password) send(remember.checked ? 'start-pw-save' : 'start-pw');
@@ -333,7 +430,7 @@ function qr(s) {
   guide.append(
     element('h3', '用手机 Steam 扫码'),
     element('p', '打开 Steam 手机应用，进入「Steam 令牌」扫描此二维码。', 'scanHow'),
-    element('p', '扫码确认后，ARK 更新助手将登录你的 Steam 账号并开始下载游戏更新。', 'scanWhy'),
+    element('p', '扫码确认后，助手将登录你的 Steam 账号。备份和更新仍需你在助手中确认。', 'scanWhy'),
   );
   layout.append(code, guide);
   $('content').append(layout);
@@ -345,7 +442,7 @@ function qr(s) {
     else send('cancel');
   });
   actions.append(cancel);
-  if (preview) actions.append(button('模拟扫码成功', startDemoDownload));
+  if (preview) actions.append(button('模拟扫码成功', demoReview));
   $('content').append(actions);
 }
 function bind(id, title, fn) {
@@ -370,6 +467,7 @@ async function send(key) {
     await poll();
   }
 }
+let listMode = 'installed';
 function paint(s) {
   const g = s.install,
     t = s.totals,
@@ -377,7 +475,15 @@ function paint(s) {
     d = s.done || {},
     items = g?.depots || [];
   $('banner').hidden = !sim;
-  text('appVersion', 'ARK Update Assistant · ' + (actual?.version || tr('预览版')));
+  if (sim) broadcastDemo();
+  const saving = ['choosing', 'copying'].includes(s.backup?.status);
+  $('backup').disabled = !!sim || !g || s.busy;
+  $('terminal').disabled = !!s.noticeRequired;
+  const recent = s.trace?.at(-1);
+  $('liveFile').hidden = !recent || recent.phase !== p;
+  $('liveFile').textContent = recent?.file || '';
+  text('brandVersion', actual?.version ? 'v' + actual.version : '');
+  text('appVersion', 'ARK Update Assistant · ' + (actual?.version || ''));
   $('feedback').disabled = !!sim;
   $('network').disabled = !!sim || s.busy;
   text('network', sim ? '网络 · 演示' : tr(s.network?.label || '网络设置') + ' ⚙');
@@ -407,9 +513,21 @@ function paint(s) {
   text('disk', g ? tr('安装于') + ' ' + g.volume.slice(0, 2).toUpperCase() : '未检测到安装盘');
   if (!s.qr) seen = '';
   if (dialog === 'qr' && ((!sim && !s.qr) || p !== 'auth')) close();
+  if (p !== 'review') {
+    reviewShown = false;
+    if (dialog === 'review') close();
+  }
+  if (dialog === 'review' || dialog === 'backup') refreshBackup(s);
   $('previewQr').hidden = !sim || p !== 'ready';
-  if (sim && p === 'ready') {
-    bind('main', '授权并更新', authorize);
+  if (p === 'review') {
+    bind('main', '更新前备份', () => showBackup(true));
+    bind('alt', '取消本次更新', saving ? null : sim ? demo : () => send('cancel'));
+    if (!reviewShown) showBackup(true);
+  } else if (saving) {
+    bind('main', '查看备份进度', () => showBackup(false));
+    bind('alt', '', null);
+  } else if (sim && p === 'ready') {
+    bind('main', '登录并准备更新', authorize);
     bind('alt', '重新检测', demo);
   } else if (sim && p === 'auth') {
     bind('main', '显示二维码', () => qr(s));
@@ -435,7 +553,7 @@ function paint(s) {
     );
     bind('alt', '退出演示', leave);
   } else if (p === 'ready') {
-    bind('main', s.recovery ? '恢复更新' : s.saved ? '开始更新' : '授权并更新', authorize);
+    bind('main', s.recovery ? '恢复更新' : '登录并准备更新', authorize);
     bind('alt', '重新检测', () => send('scan'));
   } else if (p === 'auth') {
     bind('main', s.qr ? '显示二维码' : '正在连接…', s.qr ? () => qr(s) : null);
@@ -506,29 +624,59 @@ function paint(s) {
       ? tr('估算含文件增长及 2 GiB 余量。已缓存') + ' ' + bytes(t.cached || 0) + (language === 'en' ? '.' : '。')
       : '检测到补丁清单后，自动估算临时空间。',
   );
+  paintCatalog(s, items);
+}
+function paintCatalog(s, items) {
+  const p = s.phase;
+  const catalog = sim ? actual.demoCatalog : s.catalog || [];
+  const byId = new Map(catalog.filter((v) => v.id).map((v) => [v.id, v]));
+  const installed = new Set(items.map((v) => v.id));
+  const pending = items.filter((item) => item.counts && p !== 'finished');
+  const missing = catalog.filter((v) => v.id && !installed.has(v.id));
+  const extra = catalog.filter((v) => !v.id);
+  const uncertain = !s.totals && !['current', 'finished'].includes(p);
+  const lists = { installed: items, pending, missing, extra };
   text('amount', items.length);
+  text('pendingCount', uncertain ? '—' : pending.length);
+  text('missingCount', missing.length);
+  text('extraCount', extra.length);
+  text('depotHeading', listMode === 'extra' ? 'App ID' : '内容库 ID');
+  const hints = {
+    installed: uncertain && items.length ? '无法确认更新状态' : '',
+    pending: '仅统计本机补丁计划中有变更文件的内容。',
+    missing: '只列出独立内容库。未安装的内容不会下载，也不计入预留空间。',
+    extra: '通行证、外观等可能没有独立文件。这里不判断购买或解锁状态。',
+  };
+  text('catalogHint', hints[listMode]);
+  $('catalogHint').hidden = !hints[listMode];
+  for (const b of document.querySelectorAll('[data-list]'))
+    b.setAttribute('aria-pressed', String(b.dataset.list === listMode));
   const rows = [];
-  for (const item of items) {
-    if ($('filter').checked && !item.counts) continue;
+  for (const item of lists[listMode]) {
+    const product = byId.get(item.id) || item;
     const row = element('tr', ''),
       name = element('td', ''),
-      pair = element('span', item.name, 'label');
+      pair = element('span', '', 'label');
+    pair.textContent = product[language] || tr(item.name);
+    pair.title = language === 'zh' ? product.en || '' : product.zh || '';
     pair.append(element('span', item.id === 2399831 ? 'BASE' : 'DLC', 'tag'));
     name.append(pair);
     const badge = element('td', ''),
-      active = s.busy && item.id === s.depot;
-    const label =
-      p === 'finished' && item.counts
-        ? '已校验'
-        : active
-          ? '处理中'
-          : item.counts
-            ? item.files + ' ' + (language === 'en' && item.files === 1 ? 'changed file' : tr('个变更文件'))
-            : '已安装';
-    badge.append(element('span', label, 'status' + (item.counts && p !== 'finished' ? ' pending' : '')));
+      active = s.busy && item.id && item.id === s.depot;
+    let label = '已安装';
+    if (listMode === 'extra') label = item.unknown ? '资料待同步' : '无独立内容库';
+    else if (listMode === 'missing') label = '未安装';
+    else if (p === 'finished' && item.counts) label = '已校验';
+    else if (active) label = '处理中';
+    else if (item.counts) {
+      const unit = language === 'en' && item.files === 1 ? 'changed file' : tr('个变更文件');
+      label = tr('需要更新') + ' · ' + item.files + ' ' + unit;
+    }
+    const style = !installed.has(item.id) ? ' inactive' : item.counts && p !== 'finished' ? ' pending' : '';
+    badge.append(element('span', label, 'status' + style));
     row.append(
       name,
-      element('td', item.id),
+      element('td', item.id || item.owner),
       element('td', bytes(item.size)),
       element('td', bytes(item.counts?.download)),
       badge,
@@ -537,9 +685,16 @@ function paint(s) {
   }
   $('depots').replaceChildren(...rows);
   $('empty').hidden = !!rows.length;
-  text('empty', items.length ? '没有匹配的更新' : '尚未检测到已安装内容');
+  const empty = {
+    installed: '尚未检测到已安装内容',
+    pending: uncertain ? '尚无可用的补丁计划' : '本次没有需要更新的内容',
+    missing: '已安装所有已识别的独立内容',
+    extra: '未发现其他 DLC',
+  };
+  text('empty', s.install ? empty[listMode] : '等待检测本机安装');
 }
 function demo() {
+  listMode = 'installed';
   clearInterval(frame);
   close();
   const depots = ['游戏本体', '焦土', '畸变', '灭绝'].map((name, i) => ({
@@ -551,6 +706,7 @@ function demo() {
   }));
   sim = {
     phase: 'ready',
+    trace: [],
     message: '已生成本机更新计划，请退出 Steam 和游戏，再授权下载。',
     steam: {},
     authorized: false,
@@ -577,10 +733,18 @@ function demo() {
   };
   paint(sim);
 }
-function startDemoDownload() {
+function demoReview() {
   if (!sim || sim.phase !== 'auth') return;
   close();
   sim.authorized = true;
+  sim.phase = 'review';
+  sim.message = '授权成功。请选择是否备份存档，然后确认更新。';
+  sim.backup = { status: 'idle', folder: 'D:\\ARK-Backups' };
+  paint(sim);
+}
+function startDemoDownload() {
+  if (!sim || sim.phase !== 'review') return;
+  close();
   sim.message = '正在演示增量下载，可试用暂停和继续。';
   const depots = sim.install.depots;
   let tick = 8;
@@ -605,6 +769,10 @@ function startDemoDownload() {
       sim.done[key] = sim.totals[key] * (((tick % 40) + 1) / 40);
       sim.speed = sim.totals[key] / 12;
       sim.depot = depots[Math.floor((tick % 40) / 10)].id;
+      const chunk = [0, 4, 5, 6][Math.floor((tick % 40) / 10)];
+      sim.trace.push({ at: Date.now(), phase: key, done: sim.done[key],
+        file: 'pakchunk' + chunk + '-Windows.' + (tick % 10 === 9 ? 'utoc' : 'ucas') });
+      if (sim.trace.length > 80) sim.trace.shift();
     }
     if (tick === 8 || tick % 40 === 0) sim.log.unshift({ at: '演示', text: sim.message });
     tick++;
@@ -614,6 +782,7 @@ function startDemoDownload() {
   frame = setInterval(draw, 300);
 }
 function leave() {
+  listMode = 'installed';
   clearInterval(frame);
   sim = null;
   close();
@@ -622,7 +791,12 @@ function leave() {
 }
 $('leave').onclick = leave;
 $('demo').onclick = () => (sim ? leave() : demo());
-$('filter').onchange = () => paint(sim || actual);
+for (const b of document.querySelectorAll('[data-list]')) {
+  b.onclick = () => {
+    listMode = b.dataset.list;
+    paint(sim || actual);
+  };
+}
 $('logs').onclick = detail;
 $('close').onclick = close;
 $('modal').onclose = () => {
@@ -724,9 +898,9 @@ $('help').onclick = () => {
   modal('help', '使用与隐私');
   note('1. 先在 Steam 下载页检查 ARK 更新。助手读取公开分支的本机安装记录、已安装 DLC 和缓存清单。');
   note(
-    '2. 备份存档，退出 Steam 和游戏。扫码或在助手控制台使用账号密码登录。可选择记住授权。助手不读取 Steam 客户端的登录令牌。',
+    '2. 退出游戏后可单独备份存档。更新前请退出 Steam，扫码或在助手控制台登录。助手不读取 Steam 客户端的登录令牌。',
   );
-  note('3. 下载时可暂停。写入开始后请保持电脑供电，不要启动 Steam。完成后重新打开 Steam。');
+  note('3. 登录成功后先备份或勾选跳过，再点「确认更新」。可打开实时终端查看文件。下载可暂停，写入时请保持供电，完成后再打开 Steam。');
   note(
     '本工具只监听本机。可在状态栏忘记登录，在页脚重新打开安全声明。中断后若版本或清单已变化，请使用 Steam 验证文件。',
   );

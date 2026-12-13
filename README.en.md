@@ -4,12 +4,14 @@
 
 Short on disk space for an **ARK: Survival Ascended** update? This portable Windows x64 app reads the update queued by Steam, estimates how much free space you need, and can patch existing game files in place. It plans the update around the base game and the DLC you have installed.
 
-**[Download the Windows x64 ZIP](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.4.0-preview.1/ARK-Update-Assistant-v0.4.0-preview.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.4.0-preview.1)
+**[Download v0.6.0 for Windows x64 (35.07 MiB ZIP)](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.6.0/ARK-Update-Assistant-v0.6.0-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.6.0)
+
+Extract the ZIP and run **ARK-Update-Assistant.exe** (96.53 MiB). You can back up saves without signing in. After Steam sign-in, the assistant waits for you to confirm the update.
 
 > [!WARNING]
 > **Back up `ShooterGame\Saved` outside the game folder before updating.** The assistant overwrites game files without keeping a full rollback copy. A power failure, forced shutdown, or failed verification may require a repair or a fresh download through Steam.
 >
-> Version `v0.4.0-preview.1` is an unsigned community preview. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
+> Version `v0.6.0` is an unsigned community release. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
 
 ## Language
 
@@ -17,33 +19,50 @@ The app follows the Windows display language at startup. Chinese locales use Sim
 
 ![ARK Update Assistant showing a sample update plan, progress bars and disk space estimates](docs/preview-en.png)
 
+## Game and DLC
+
+The assistant identifies DLC and updates installed content only. Use Steam to install or remove DLC.
+
+**Installed** follows Steam’s local `InstalledDepots` records. **Update available** shows the subset with changed files in the current patch plan. A dash means the plan is unavailable. **Not installed** shows other standalone depots, excluded from downloads and disk estimates. **Other DLC** lists passes, cosmetics and products without separate depots or complete details. These lists do not indicate ownership or unlocks.
+
+The assistant includes bilingual names for known maps. Hover over a title for its alternative name. Local scans read ARK product metadata from Steam’s `appcache/appinfo.vdf` without signing in. After you authorize an update, Steam product info can supply missing names. New entries may show a numeric ID until Steam publishes or refreshes the metadata. Select **Scan again** after Steam refreshes its cache.
+
 ## Can I use it for this update?
 
 You need an existing Steam installation of ARK on the **public branch** and a Steam account with access to the installed content. Steam must have queued the update and saved both sets of file manifests and the patch metadata locally.
 
-This preview handles changes to existing files. Use the Steam client for first installs, patches that add, remove or rename files, and installations with redirected paths. If Steam changes the target build or the assistant can't verify the manifests or account access, it stops.
+This version handles changes to existing files. Use the Steam client for first installs, patches that add, remove or rename files, and installations with redirected paths. If Steam changes the target build or the assistant can't verify the manifests or account access, it stops.
 
 ## Get started
 
 Before running the app, open PowerShell in the download folder and compare the result of this command with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.4.0-preview.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.6.0-win-x64.zip -Algorithm SHA256
 ```
 
 ### Try the demo
 
 1. Extract the ZIP and run `ARK-Update-Assistant.exe`. No Node.js installation is required. Keep the console open while you use the local page in your default browser.
 2. Read the safety notice and scroll to the bottom. Click **I understand** to dismiss it for this session or **Don’t show again** to save that preference. Reopen **Safety notice** in the footer to change it later.
-3. Select **Try demo** → **Preview QR screen** → **Simulate approval**. You can try pausing and resuming without signing in, downloading game data or changing game files. Select **Exit demo** when you're done.
+3. Select **Try demo** → **Preview QR screen** → **Simulate approval**. Simulate a backup or select Skip, then click **Confirm update**. You can try pausing and resuming without signing in, downloading game data or changing game files. Select **Exit demo** when you're done.
+
+## Save backups and live terminal
+
+- Close ARK and select **Back up saves → Back up now** at any time, even without a pending update or Steam sign-in. Choose a local folder outside the game directory. The assistant remembers the last successful location.
+- Each backup gets a new `ARK-Saves-<timestamp>-<id>` folder. It preserves `ShooterGame\Saved`, including worlds, characters, tribes, transfers, mod saves and settings. Top-level caches, temporary files, logs and crash reports are skipped. Keep these files private. The assistant compares SHA-256 hashes and writes a `backup.json` manifest. This verifies the copy but cannot tell whether the original save loads in ARK.
+- **Live terminal** opens a read-only tab showing the latest 80 file events, stage, progress and speed. Closing this tab leaves the update running. Keep the main application open.
+
+[Backup prompt](docs/backup.png) · [Live terminal](docs/terminal.png)
 
 ## Update your game
 
 1. **Close the game and back up your saves.** In Steam, open Downloads, let Steam attempt the ARK update, then pause it. This gives Steam a chance to write the update metadata.
 2. **Exit Steam completely.** In the assistant, click **Scan again**. If it shows no pending update, that describes the local records. Check Steam Downloads again if you expected a patch.
 3. **Review the plan.** Check the current and target builds, the affected maps, and **Space to reserve** on the game drive. If the plan is incomplete, refresh it through Steam or let Steam finish the update.
-4. **Sign in and confirm.** Click **Authorize and update** or **Start update** if you saved a session. Review the warning, choose a sign-in method if prompted, and confirm only if you are ready to update. After sign-in, the assistant checks the build and depot manifest IDs against Steam.
-5. **Keep the console open and the computer powered on.** You can use **Pause download** and **Resume download** during the download phase. Once writing begins, you can't pause or cancel. Keep Steam and ARK closed until you see **Update complete**.
+4. **Sign in to prepare.** Choose a sign-in method or use saved authorization. The assistant waits for your decision after sign-in.
+5. **Back up or explicitly skip.** Normal updates leave saves untouched, but we recommend a backup. Wait for verification or select Skip. Click **Confirm update** to check the remote manifests and begin the update. A failed backup will never trigger a download.
+6. **Keep the console open and the computer powered on.** You can use **Pause download** and **Resume download** during the download phase. Once writing begins, you can't pause or cancel. Keep Steam and ARK closed until you see **Update complete**.
 
 ### How much space do I need?
 
@@ -51,11 +70,11 @@ A small download can change a large archive. The assistant compares the old and 
 
 | Panel value | How to read it |
 | --- | --- |
-| Recommended free space | Uncompressed cache for new chunks + growth of individual files + a 2 GiB safety margin. The estimate changes with each patch. |
+| Recommended free space | Uncompressed cache for new chunks + growth of individual files + a 2 GiB safety margin. Allow extra space for save backups on the same drive. |
 | Download | Compressed bytes from the manifests. Progress includes verified chunks reused from cache, so actual network traffic can be lower. |
 | Write and verify | Bytes processed on disk. You don't need that much additional free space. |
 
-The assistant stores cached chunks, recovery markers and copies of Steam's installation and patch metadata under `steamapps/.ark-update-assistant/2399830/` in the game library. It removes the downloaded chunks after success. **These backups do not include your saves or a full game copy.** Use only trusted local Steam libraries. The assistant does not independently verify manifest signatures.
+The assistant stores cached chunks, recovery markers and copies of Steam's installation and patch metadata under `steamapps/.ark-update-assistant/2399830/` in the game library. It removes the downloaded chunks after success. These recovery files are separate from your optional save backups and cannot restore the entire game. Use only trusted local Steam libraries. The assistant does not independently verify manifest signatures.
 
 ## Sign-in and privacy
 
@@ -65,12 +84,12 @@ The assistant detects whether Steam is running and whether a user is active. It 
 | --- | --- |
 | **QR sign-in** | Scan with the Steam mobile app. Check the device and location before approving. Cancel any unexpected sign-in request. |
 | **Account and password** | Switch to the assistant's console. Enter your Steam account name and password, pressing Enter after each. Input stays hidden. Follow Steam's verification prompts. Steam may still require a phone or email code. Press Ctrl+C during credential entry to cancel. |
-| **Remember sign-in** | Optional and off by default. On a personal PC, this lets the assistant try the previous account after you confirm another update. |
+| **Remember sign-in** | Optional and off by default. On a personal PC, this lets the assistant try the previous account when you authorize sign-in again. |
 | **Forget sign-in** | Remove the local authorization before switching accounts. This does not revoke the session on Steam's servers. |
 
 The assistant does not store your account name, password or verification codes. If you opt in, it protects the refresh token using [Windows DPAPI](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata.protect) for the current Windows user. If encryption fails, it won't save a plaintext copy. Other programs running as the same Windows user may be able to use that authorization. Avoid saving it on a shared PC.
 
-The assistant keeps `session-v1.dpapi` (saved authorization), `notice-v1.dismissed` (notice preference) and `network-v1.json` (network settings) under `%LOCALAPPDATA%\ARK-Update-Assistant\`. An expired or revoked session may require signing in again. Never share the local console URL, a login QR code, verification codes or session files.
+The assistant keeps `session-v1.dpapi` (saved authorization), `notice-v1.dismissed` (notice preference), `backup-folder-v1.txt` (last successful backup folder) and `network-v1.json` (network settings) under `%LOCALAPPDATA%\ARK-Update-Assistant\`. An expired or revoked session may require signing in again. Never share the local console URL, a login QR code, verification codes or session files.
 
 ## Network settings
 

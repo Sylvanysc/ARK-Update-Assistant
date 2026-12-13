@@ -1,0 +1,30 @@
+* { box-sizing:border-box }
+body { margin:0; background:#071617; color:#d4f4ea; font:14px/1.55 Consolas, 'Microsoft YaHei UI', monospace }
+main { width:min(1150px,94vw); margin:auto; height:100dvh; padding:24px 0; display:flex; flex-direction:column }
+header,.row,.controls,footer { display:flex; align-items:center; gap:14px }
+header { letter-spacing:1.5px; font-weight:bold }
+.logo,#cursor,strong,#rate { color:#71f5bd }
+.logo { font-size:24px }
+#kind { margin-left:auto; border:1px solid #34716b; color:#9bdecf; border-radius:6px; padding:2px 9px }
+section { background:linear-gradient(115deg,#103636,#0a2629); border:1px solid #1f4644; border-radius:12px; padding:16px 20px; margin:18px 0 }
+.row,.controls { justify-content:space-between; color:#97c4c1 }
+h1,strong { margin:0; font-size:clamp(18px,3vw,25px) }
+h1 { color:#ecfff9; font-family:'Segoe UI','Microsoft YaHei UI',sans-serif }
+progress { width:100%; height:7px; margin:14px 0; display:block; border:0; border-radius:4px; overflow:hidden; appearance:none }
+progress::-webkit-progress-bar { background:#234c4d }
+progress::-webkit-progress-value { background:#66e9b2; transition:width .28s }
+button { border:1px solid #37726b; color:#a2ebd1; border-radius:7px; background:#0c302f; padding:5px 11px; cursor:pointer }
+.controls { margin-bottom:8px }
+#stream { overflow:auto; flex:1; min-height:90px; scrollbar-color:#28514e transparent; border-block:1px solid #234040; padding:8px 0 }
+.entry { display:grid; grid-template-columns:75px 84px minmax(0,1fr) auto; gap:12px; padding:5px; align-items:baseline }
+.entry:nth-child(even) { background:#0b2021 }
+.entry:last-child { color:#95ffcd; background:#113831 }
+time,small { color:#87a8a5 }
+b { color:#f9ca7a; font-weight:normal }
+em { font-style:normal; color:#89c5bd }
+.entry span, #file { overflow-wrap:anywhere }
+footer { min-height:60px; padding:12px 0; gap:8px; color:#95ffcd }
+i { background:currentColor; width:8px; height:16px; animation:blink 1s steps(2) infinite }
+@keyframes blink { 50% { opacity:0 } }
+@media(prefers-reduced-motion:reduce) { i { animation:none } }
+@media(max-width:620px) { body { font-size:12px } .entry { grid-template-columns:58px 62px 1fr; gap:6px } em {display:none} header {letter-spacing:0} main {padding:12px 0} }

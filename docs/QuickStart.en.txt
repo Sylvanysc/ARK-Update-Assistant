@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · Community preview
+ARK Update Assistant · Windows x64 · v0.6.0
 https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
@@ -11,14 +11,15 @@ Read the safety notice. Scroll to the bottom to enable “I understand” and �
 Try demo → Preview QR screen → Simulate approval shows the workflow without signing in or changing game files.
 
 Before updating
-1. Back up the entire ShooterGame\Saved folder to a separate location. Check that you can read your backup.
+1. Close ARK. Select Back up saves and Back up now to create a verified copy at any time. Choose a local folder outside the game directory. Each copy is separate and skips caches, logs and crash reports.
 2. Open Steam Downloads. Let Steam attempt the update, then pause it. Exit ARK and Steam completely.
 3. Click Scan again. Check the target build, installed DLC and space to reserve. If a patch adds, removes or renames files, use Steam instead.
-4. Select Authorize and update. Use Steam Mobile to scan or enter your account name and password in the console. Steam may require additional verification. Cancel unexpected requests. Use Remember sign-in only on a personal PC.
-5. You can pause downloads. Once writing starts, keep your computer powered on, leave the console open and keep Steam and ARK closed. Wait for Update complete.
-6. If writing stops unexpectedly, reopen the assistant and scan again. If recovery fails or the manifests change, verify the game files through Steam.
+4. Select Sign in to prepare. Use Steam Mobile to scan or enter your account name and password in the console. Steam may require additional verification. Cancel unexpected requests. Use Remember sign-in only on a personal PC.
+5. Sign-in alone does not start the update. We recommend backing up even though normal updates leave saves untouched. Wait for a verified copy or explicitly skip, then click Confirm update.
+6. Open Live terminal to see file activity and speed. Closing that tab leaves the update running. You can pause downloads. Once writing starts, keep your computer powered on, leave the console open and keep Steam and ARK closed. Wait for Update complete.
+7. If writing stops unexpectedly, reopen the assistant and scan again. If recovery fails or the manifests change, verify the game files through Steam.
 
-This unsigned preview overwrites game files without a full rollback copy. Interruptions may require another download. It does not back up saves. Sign-in and downloads connect to Steam. Network settings default to your system proxy.
+This unsigned app overwrites game files without a full rollback copy. Interruptions may require another download. Save backups can contain private settings. Keep them secure. Sign-in and downloads connect to Steam. Network settings default to your system proxy.
 
 The assistant does not extract Steam client credentials. Windows encrypts optional saved authorization for the current user. Other software running as that user may be able to use it. Forget sign-in deletes the local copy before switching accounts. It does not revoke your Steam session.
 

@@ -8,7 +8,7 @@ const GiB = 2 ** 30;
 const add = (items, map) => items.reduce((t, v) => t + map(v), 0);
 const equal = (a, b) => a.filename.toLowerCase() === b.filename.toLowerCase();
 const files = (m) => m.files.filter((f) => !(f.flags & 64));
-const fail = '检测到新增、删除或重命名文件。本预览版只处理原有文件的变更，请使用 Steam 更新。';
+const fail = '检测到新增、删除或重命名文件。助手只处理原有文件的变更，请使用 Steam 更新。';
 function makeJob(d, oldM, newM) {
   const old = files(oldM),
     next = files(newM),
@@ -49,7 +49,7 @@ function makeJob(d, oldM, newM) {
       [f.previous, f.expected].every((h) => /^[a-f0-9]{40}$/.test(h)),
       '缺少可用的文件哈希',
     );
-    for (const op of f.ops) if (op.type === 'download') downloads.set(op.sha, op);
+    for (const op of f.ops) if (op.type === 'download') downloads.set(op.sha, { ...op, file: f.filename });
   }
   const counts = {
     download: add([...downloads.values()], (o) => o.compressed),
@@ -153,7 +153,7 @@ async function verifyOld(g, jobs, step) {
   for (const j of jobs)
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
-      check((await digest(p, step)) === f.previous, '原文件校验失败，请使用 Steam 验证游戏完整性');
+      check((await digest(p, (n) => step?.(n, j.d, f.filename))) === f.previous, '原文件校验失败，请使用 Steam 验证游戏完整性');
     }
 }
 function cacheFile(g, j, op) {
@@ -175,12 +175,13 @@ async function prefetch(g, jobs, fetch, step, gate) {
         for (const op of iter) {
           await gate();
           if (error) return;
+          step(0, j.d, op.file);
           if (!cached(g, j, op)) {
             const buf = await fetch(j.d, op.sha);
             check(buf.length === op.len && sha(buf) === op.sha, '下载块校验失败');
             atomic(cacheFile(g, j, op), buf);
           }
-          step(op.compressed, j.d);
+          step(op.compressed, j.d, op.file);
         }
       } catch (e) {
         error = e;
@@ -241,7 +242,7 @@ async function writeJob(g, j, fetch, step, recover) {
       const h = await get(o.file);
       if (recover && sha(await readAt(h, o.offset, o.len)) === o.sha) {
         stash.delete(o.id);
-        step(o.len, j.d);
+        step(o.len, j.d, o.file);
         continue;
       }
       let b;
@@ -257,7 +258,7 @@ async function writeJob(g, j, fetch, step, recover) {
       const { bytesWritten } = await h.write(b, 0, b.length, o.offset);
       check(bytesWritten === b.length, '磁盘写入不完整');
       if (++count % 2048 === 0) for (const x of handles.values()) await x.sync();
-      step(o.len, j.d);
+      step(o.len, j.d, o.file);
     }
     for (const f of j.plan.files) await (await get(f.filename)).truncate(f.size);
   } finally {
@@ -277,7 +278,7 @@ async function verifyNew(g, jobs, step) {
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
       check(
-        plain(p).size === f.size && (await digest(p, (n) => step(n, j.d))) === f.expected,
+        plain(p).size === f.size && (await digest(p, (n) => step(n, j.d, f.filename))) === f.expected,
         '新版本校验失败，未提交安装记录',
       );
     }

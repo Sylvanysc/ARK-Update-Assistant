@@ -15,10 +15,11 @@
             <path d="M22 1 43 39H32L22 21 12 39H1Z" fill="#0c766b" />
             <path d="m22 27 7 12H15Z" fill="#e09a3e" />
             <path d="m22 1 6 11-6 9-6-10Z" fill="#38b29e" /></svg
-          >ARK 更新助手 <small>预览版</small>
+          >ARK 更新助手 <small id="brandVersion"></small>
         </div>
         <div class="actions">
           <select id="language" aria-label="语言" class="language"></select>
+          <button id="backup" disabled>备份存档</button>
           <button id="demo">体验演示</button
           ><button id="logs"><span class="terminal">›_</span> 活动记录</button
           ><button id="help" aria-label="帮助与隐私">?</button>
@@ -54,9 +55,11 @@
         <div class="card">
           <div class="heading">
             <h2>更新进度</h2>
+            <button id="terminal" class="terminalBtn">实时终端 ↗</button>
             <span id="speed"></span>
           </div>
           <div id="bars"></div>
+          <div id="liveFile" class="liveFile" hidden></div>
           <div class="hint" id="hint"></div>
         </div>
         <div class="card space">
@@ -83,15 +86,21 @@
       </section>
       <div class="card list">
         <div class="heading">
-          <h2>已安装内容 <span id="amount"></span></h2>
-          <label><input type="checkbox" id="filter" /> 只看有更新的内容</label>
+          <h2>游戏与 DLC</h2>
+          <div class="catalogFilters" role="group" aria-label="按安装状态筛选">
+            <button data-list="installed" aria-pressed="true">已安装 <b id="amount"></b></button>
+            <button data-list="pending" id="filter" aria-pressed="false">需要更新 <b id="pendingCount"></b></button>
+            <button data-list="missing" aria-pressed="false">未安装 <b id="missingCount"></b></button>
+            <button data-list="extra" aria-pressed="false">其他 DLC <b id="extraCount"></b></button>
+          </div>
         </div>
+        <p id="catalogHint" class="catalogHint" hidden></p>
         <div class="table">
           <table>
             <thead>
               <tr>
                 <th>内容名称</th>
-                <th>内容库 ID</th>
+                <th id="depotHeading">内容库 ID</th>
                 <th>已安装大小</th>
                 <th>本次下载</th>
                 <th>状态</th>
@@ -115,7 +124,7 @@
             <path d="m7 12 3 3 7-7" stroke="#fff" stroke-width="2" fill="none" /></svg
           >安全声明
         </h2>
-        <small>非官方预览版</small>
+        <small>非官方工具</small>
         <select id="noticeLanguage" aria-label="语言" class="language"></select>
       </div>
       <div id="reading" tabindex="0" role="region" aria-label="安全声明正文，可向下滚动" autofocus>
@@ -147,7 +156,7 @@
         <p>
           建议先退出游戏，将游戏目录中的
           <strong>ShooterGame\Saved</strong>
-          整个复制到其他位置，并确认备份可以读取。助手只备份安装记录和差分标记，不会自动备份存档或整套游戏。
+          复制到其他位置，或使用「备份存档」保存并校验独立副本。备份会跳过缓存、日志和崩溃报告。授权后仍需确认更新，备份不包含游戏本体。
         </p>
         <h3>04　使用风险与责任</h3>
         <p>

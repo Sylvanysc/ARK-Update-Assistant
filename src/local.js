@@ -3,8 +3,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
-const APP = 2399830;
-const names = { 2399831: '游戏本体', 2849450: '焦土', 3059650: '畸变', 3349320: '灭绝' };
+const { APP, products } = require('./catalog');
+const names = Object.fromEntries(products.filter((p) => p.id).map((p) => [p.id, p.zh]));
 const check = (ok, msg) => {
   if (!ok) throw new Error(msg);
 };

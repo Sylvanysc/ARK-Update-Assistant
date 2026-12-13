@@ -4,6 +4,35 @@ const { chromium } = require('playwright-core'),
   { create } = require('../src/controller');
 const fs = require('fs'),
   assert = require('assert/strict');
+// Capture the actual dialog with alpha at the rounded corners, on either GitHub theme.
+async function captureDialog(dialog, path) {
+  await dialog.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      html, body, dialog::backdrop { background: transparent !important; backdrop-filter: none !important; }
+      body > :not(dialog), body::before, body::after { visibility: hidden !important; }
+      dialog { box-shadow: inset 0 0 0 1px #cfdfda !important; }
+    `);
+    document.adoptedStyleSheets.push(sheet);
+  });
+  let png;
+  try {
+    png = await dialog.screenshot({path, omitBackground: true});
+  } finally {
+    await dialog.evaluate(() => { document.adoptedStyleSheets.pop(); });
+  }
+  const corners = await dialog.evaluate(async (_, base64) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + base64;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    const x = (canvas.width = img.width) - 1, y = (canvas.height = img.height) - 1;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    return [[0,0],[x,0],[0,y],[x,y],[x/2,y/2]].map(([i,j]) => ctx.getImageData(i,j,1,1).data[3]);
+  }, png.toString('base64'));
+  assert.deepEqual(corners, [0,0,0,0,255], path);
+}
 (async () => {
   const path = require('node:path'),
     os = require('node:os');
@@ -50,7 +79,7 @@ const fs = require('fs'),
       reading = page.locator('#reading'),
       hide = page.locator('#dismiss');
     await notice.waitFor();
-    await notice.screenshot({ path: 'docs/notice.png' });
+    await captureDialog(notice, 'docs/notice.png');
     const understood = page.locator('#understood');
     assert(await understood.isDisabled());
     assert(await hide.isDisabled());
@@ -60,7 +89,7 @@ const fs = require('fs'),
     }
     assert.equal(await page.locator('#readHint').textContent(), '你确定你看完了？');
     assert((await notice.isVisible()) && c.state.noticeRequired && !db.dismissed());
-    await notice.screenshot({ path: 'docs/notice-locked.png' });
+    await captureDialog(notice, 'docs/notice-locked.png');
     await page.keyboard.press('Escape');
     assert(await notice.isVisible());
     await reading.hover();
@@ -71,7 +100,7 @@ const fs = require('fs'),
     await page.mouse.wheel(0, 3200);
     await page.waitForFunction(() => !document.querySelector('#dismiss').disabled);
     assert(await understood.isEnabled());
-    await notice.screenshot({ path: 'docs/notice-read.png' });
+    await captureDialog(notice, 'docs/notice-read.png');
     await hide.click();
     await notice.waitFor({ state: 'hidden' });
     assert(db.dismissed());
@@ -92,7 +121,7 @@ const fs = require('fs'),
     await page.locator('#modal').waitFor({ state: 'hidden' });
     assert.equal(db.network().mode, 'manual');
     await settings.click();
-    await page.locator('#modal').screenshot({ path: 'docs/network.png' });
+    await captureDialog(page.locator('#modal'), 'docs/network.png');
     for (const [label, mode] of [
       ['直连', 'direct'],
       ['跟随系统', 'system'],
@@ -130,7 +159,7 @@ const fs = require('fs'),
       await page.locator('.scanWhy').evaluate((el) => getComputedStyle(el).color),
       'rgb(173, 40, 36)',
     );
-    await page.locator('#modal').screenshot({ path: 'docs/qr-preview.png' });
+    await captureDialog(page.locator('#modal'), 'docs/qr-preview.png');
     await page.getByText('取消登录', { exact: true }).click();
     await page.locator('#previewQr').click();
     await page.setViewportSize({ width: 390, height: 840 });
@@ -138,6 +167,20 @@ const fs = require('fs'),
     await page.locator('#modal').screenshot({ path: 'dist/qr-mobile.png' });
     await page.setViewportSize({ width: 1360, height: 990 });
     await page.getByText('模拟扫码成功').click();
+    assert(await page.locator('#confirmUpdate').isDisabled());
+    await page.locator('#saveNow').click();
+    assert(await page.locator('#confirmUpdate').isEnabled());
+    await captureDialog(page.locator('#modal'), 'docs/backup.png');
+    await page.locator('#confirmUpdate').click();
+    const demoTab = page.waitForEvent('popup');
+    await page.locator('#terminal').click();
+    const demoConsole = await demoTab;
+    await demoConsole.setViewportSize({width:980,height:560});
+    await demoConsole.waitForSelector('#stream .entry:nth-child(7)', { timeout: 8500 });
+    assert.match(await demoConsole.locator('#file').innerText(), /pakchunk/);
+    await demoConsole.locator('#follow').click();
+    await demoConsole.screenshot({ path: 'docs/terminal.png' });
+    await demoConsole.close();
     await page.getByText('暂停演示').click();
     await page.waitForSelector('#banner:visible');
     assert.equal(await page.locator('#depots tr').count(), 4);
@@ -164,22 +207,23 @@ const fs = require('fs'),
     await notice.waitFor({ state: 'hidden' });
     assert(!db.dismissed());
     await page.locator('#filter').click();
-    await page.locator('#filter').click();
+    await page.locator('[data-list=installed]').click();
     await page.setViewportSize({ width: 1280, height: 880 });
     await page.screenshot({ path: 'dist/local.png', fullPage: true });
     // Exercise only the confirmation screen. The controller has no update plan.
     c.state.phase = 'ready';
-    await page.getByText('授权并更新', { exact: true }).click();
+    await page.getByText('登录并准备更新', { exact: true }).click();
     assert(!(await page.locator('#remember').isChecked()));
     await page.locator('#remember').check();
     assert(await page.locator('#content .cta').isDisabled());
     await page.getByText('账号密码', { exact: true }).click();
-    await page.locator('#modal').screenshot({ path: 'docs/account-login.png' });
+    await captureDialog(page.locator('#modal'), 'docs/account-login.png');
     await page.locator('#close').click();
     db.save('ui-test-fixture');
     c.state.saved = true;
-    await page.getByText('开始更新', { exact: true }).click();
-    assert(await page.getByText('自动登录并更新').isDisabled());
+    await page.locator('#forget').waitFor({ state: 'visible' });
+    await page.getByText('登录并准备更新', { exact: true }).click();
+    assert(await page.getByText('使用已保存的授权').isDisabled());
     await page.locator('#close').click();
     await page.locator('#forget').click();
     await page.getByText('确认删除').click();
@@ -206,7 +250,7 @@ const fs = require('fs'),
     );
     assert(issue.searchParams.get('body').includes('HTTP 304'));
     assert(!issue.href.includes('private-test-data') && !issue.href.includes(url.split('#')[1]));
-    await page.locator('#modal').screenshot({ path: 'docs/feedback.png' });
+    await captureDialog(page.locator('#modal'), 'docs/feedback.png');
     await page.locator('#close').click();
     await page.locator('#feedback').click();
     await page.locator('.issueLink').waitFor();
@@ -252,6 +296,32 @@ const fs = require('fs'),
       if (width === 390) await page.screenshot({ path: 'dist/mobile-en.png', fullPage: true });
     }
     await page.screenshot({ path: 'docs/preview-en.png', fullPage: true });
+    const changeList = async (mode) => page.locator('[data-list=' + mode + ']').click();
+    const count = () => page.locator('#depots tr').count();
+    await changeList('pending');
+    assert.equal(await count(), 4);
+    assert.match(await page.locator('#depots').innerText(), /Update available/);
+    const budget = await page.locator('#reserve').innerText();
+    await changeList('missing');
+    assert.equal(await count(), 7);
+    assert.match(await page.locator('#depots').innerText(), /Genesis Part 1/);
+    assert.match(await page.locator('#depots').innerText(), /Ragnarok/);
+    assert.doesNotMatch(await page.locator('#depots').innerText(), /GiB|MiB/);
+    assert.equal(await page.locator('#reserve').innerText(), budget);
+    await page.locator('#language').selectOption('zh');
+    await page.waitForSelector('html[lang="zh-CN"]');
+    assert.match(await page.locator('#depots').innerText(), /仙境/);
+    await page.locator('.card.list').screenshot({ path: 'docs/catalog.png' });
+    await changeList('extra');
+    assert.equal(await count(), 10);
+    assert.match(await page.locator('#depots').innerText(), /无独立内容库/);
+    await page.locator('#language').selectOption('en');
+    await page.waitForSelector('html[lang="en"]');
+    await english();
+    await page.setViewportSize({ width: 375, height: 820 });
+    assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 1360, height: 960 });
+    await changeList('installed');
     await page.locator('#main').click();
     await page.getByText('Account and password', { exact: true }).click();
     await english('#modal');
@@ -261,6 +331,10 @@ const fs = require('fs'),
     await english('#modal');
     assert.equal(await page.locator('.qrCode img').count(), 0);
     await page.getByText('Simulate approval').click();
+    await english('#modal');
+    assert(await page.locator('#confirmUpdate').isDisabled());
+    await page.locator('#skipBackup').check();
+    await page.locator('#confirmUpdate').click();
     await page.getByText('Pause demo', { exact: true }).click();
     const progress = () => page.locator('#bars progress').first().evaluate((el) => el.value);
     const paused = await progress();
@@ -279,6 +353,77 @@ const fs = require('fs'),
     await page.locator('#close').click();
     await page.locator('#leave').click();
     await english();
+    // Exercise the real view model with every standalone depot installed and
+    // one additional DLC whose AppID and depot ID differ. Never start a patch.
+    const { products } = require('../src/catalog');
+    const future = { owner: 9100000, id: 9100001, en: 'New Isles', zh: '新岛' };
+    c.state.catalog = [...products, future];
+    c.state.phase = 'ready';
+    c.state.totals = { reserve: 3 * 2 ** 30 };
+    c.state.install = { volume: 'D:', size: 100, capacity: 500, free: 400, build: '10', target: '11',
+      depots: c.state.catalog.filter((r) => r.id).map((r) => ({
+        id: r.id, owner: r.owner, size: 8, files: 1, counts: r === future ? { download: 3 } : null,
+      })) };
+    await page.waitForFunction(() => document.querySelectorAll('#depots tr').length === 12);
+    await page.locator('#backup').click();
+    await english('#modal');
+    assert.equal(await page.locator('#confirmUpdate').count(), 0);
+    await page.locator('#close').click();
+    c.state.trace = [{file:'fixture.ucas',at:Date.now(),phase:'patch',done:512}];
+    const tab = page.waitForEvent('popup');
+    await page.locator('#terminal').click();
+    const view = await tab;
+    await view.waitForSelector('#stream .entry', {timeout:6000});
+    assert.match(await view.locator('#stream').innerText(), /fixture.ucas/);
+    const data = await view.evaluate(async () => (await fetch('/progress', {
+      headers: { 'X-ARK-Page': sessionStorage.getItem('page') }
+    })).json());
+    assert(Object.keys(data).every(k=>['phase','done','totals','speed','trace','paused','language'].includes(k)));
+    await view.close();
+    await changeList('missing');
+    assert.equal(await count(), 0);
+    await changeList('pending');
+    assert.equal(await count(), 1);
+    assert.match(await page.locator('#depots').innerText(), /New Isles/);
+    c.state.phase = 'finished';
+    await page.waitForFunction(() => document.getElementById('pendingCount').textContent === '0');
+    assert.equal(await count(), 0);
+    await changeList('installed');
+    assert.match(await page.locator('#depots').innerText(), /Verified/);
+    // Isolate this sign-in and backup from the real library and the native dialog.
+    const L = require('../src/local'), E = require('../src/engine'), B = require('../src/backup');
+    const net = require('../src/connection'), network = require('../src/network');
+    const root = path.join(base,'game'), folder = path.join(base,'测试存档');
+    const src = path.join(root,'ShooterGame','Saved','SavedArksLocal');
+    fs.mkdirSync(src,{recursive:true});
+    fs.mkdirSync(folder);
+    fs.writeFileSync(path.join(src,'sample.ark'),'sample');
+    const depot = {id:2399831, owner:2399830, size:12};
+    L.running = L.client = () => ({game:false,steam:false});
+    L.locate = () => ({root,work:path.join(base,'work'),depots:[depot],size:12,build:'1',target:'2',
+      volume:'D:',free:1e10,capacity:2e10,pending:true});
+    E.localPlan = () => ({jobs:[{d:depot,counts:{},plan:{files:[{oldSize:12}]}}],totals:{reserve:1}});
+    E.checkIdle = E.buildRecord = E.validateSource = () => {};
+    E.cacheSize = () => 0;
+    network.activate = () => ({close(){}});
+    network.resolveRoute = () => ({label:'test'});
+    B.choose = async () => folder;
+    net.signIn = async () => ({});
+    let calls = 0;
+    net.metadata = async () => { calls++; throw Error('end of offline test'); };
+    c.action('scan');
+    await page.getByText('Sign in to prepare',{exact:true}).click();
+    await page.locator('#content input[type=checkbox]').last().check();
+    await page.locator('#content .cta').click();
+    await page.waitForSelector('#confirmUpdate:disabled');
+    await page.locator('#saveNow').click();
+    await page.waitForSelector('#confirmUpdate:enabled');
+    assert.equal(calls,0);
+    assert.equal(fs.readdirSync(folder).length,1);
+    assert.equal(c.state.backup.status,'verified');
+    await page.locator('#confirmUpdate').click();
+    await page.waitForSelector('#modal',{state:'hidden'});
+    assert.equal(calls,1);
     const fresh = await open(create(require('../src/profile').profile(path.join(base, 'fresh')), 'en-US'));
     try {
       const other = await browser.newPage({ locale: 'zh-CN', viewport: { width: 390, height: 800 } });

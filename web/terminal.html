@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ARK · Live</title>
+  <link rel="stylesheet" href="/terminal.css" />
+  <link rel="icon" href="data:," />
+</head>
+<body>
+  <main>
+    <header><span class="logo">❯_</span> ARK UPDATE ASSISTANT <span id="kind"></span></header>
+    <section>
+      <div class="row"><h1 id="phase">…</h1><strong id="percent"></strong></div>
+      <progress id="bar" max="100" value="0"></progress>
+      <div class="row"><span id="amount"></span><span id="rate"></span></div>
+    </section>
+    <div class="controls"><span id="caption"></span><button id="follow"></button></div>
+    <div id="stream" tabindex="0" role="log" aria-live="off"></div>
+    <footer><span id="cursor">❯</span><span id="file"></span><i></i></footer>
+    <small id="hint"></small>
+  </main>
+  <script src="/terminal.js"></script>
+</body>
+</html>

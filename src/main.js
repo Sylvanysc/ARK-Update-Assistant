@@ -11,6 +11,9 @@ const resources = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
+  '/terminal': ['terminal.html', 'text/html; charset=utf-8'],
+  '/terminal.js': ['terminal.js', 'text/javascript; charset=utf-8'],
+  '/terminal.css': ['terminal.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
   '/island.svg': ['island.svg', 'image/svg+xml'],
 };
@@ -45,6 +48,10 @@ function open(controller) {
         );
       }
       if (req.headers['x-ark-page'] !== nonce) return deny();
+      if (req.method === 'GET' && req.url === '/progress') {
+        const { phase, done, totals, speed, trace, paused, language } = controller.state;
+        return reply(200, 'application/json', JSON.stringify({ phase, done, totals, speed, trace, paused, language }));
+      }
       if (req.method === 'POST' && req.url === '/network' && req.headers.origin === origin) {
         if (req.headers['content-type'] !== 'application/json') return deny();
         let body = '';

@@ -37,6 +37,7 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
   const notice = dir && path.join(dir, 'notice-v1.dismissed');
   const network = dir && path.join(dir, 'network-v1.json');
   const language = dir && path.join(dir, 'language-v1.txt');
+  const backupFolder = dir && path.join(dir, 'backup-folder-v1.txt');
   function store(file, buf) {
     check(dir, '无法定位本地用户目录');
     folder(dir);
@@ -51,6 +52,14 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
     }
   }
   return {
+    backupFolder() {
+      try {
+        if (backupFolder && fs.existsSync(backupFolder) && plain(backupFolder).size < 65536)
+          return fs.readFileSync(backupFolder, 'utf8');
+      } catch {}
+      return '';
+    },
+    saveBackupFolder(folder) { store(backupFolder, folder); },
     language() {
       try {
         if (language && fs.existsSync(language) && plain(language).size === 2) {

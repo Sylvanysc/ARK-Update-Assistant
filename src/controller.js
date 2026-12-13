@@ -8,10 +8,15 @@ const L = require('./local'),
 const { check } = L;
 const { version, diagnostic } = require('./diagnostics');
 const network = require('./network');
+const backups = require('./backup');
+const { products, localCatalog, enrichCatalog } = require('./catalog');
 const { windowsLanguage, resolveLanguage } = require('./language');
 function create(profile = require('./profile').profile(), locale = windowsLanguage()) {
   const mode = profile.language();
   const s = {
+    demoCatalog: products,
+    backup: { folder: profile.backupFolder(), status: 'idle' },
+    trace: [],
     languageMode: mode,
     language: resolveLanguage(mode, locale),
     version,
@@ -44,6 +49,52 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
   }
   refreshRoute();
   let g, plan, ctx;
+  async function saveGame(pickOnly) {
+    const b = s.backup;
+    const wasBusy = s.busy;
+    s.busy = true;
+    b.error = '';
+    b.result = null;
+    b.progress = null;
+    try {
+      if (pickOnly || !b.folder) {
+        b.status = 'choosing';
+        const selected = await backups.choose(s.language);
+        if (!selected) { b.status = 'idle'; return; }
+        b.folder = backups.destination(g.root, selected);
+        b.status = 'idle';
+        if (pickOnly) return;
+      }
+      b.status = 'copying';
+      b.result = await backups.snapshot(g, b.folder, (progress) => { b.progress = progress; });
+      b.status = 'verified';
+      try { profile.saveBackupFolder(b.folder); } catch { b.error = 'preference'; }
+      log('存档备份已校验。');
+    } catch (error) {
+      b.status = 'failed';
+      b.error = error.backupCode || (error.code === 'ENOSPC' ? 'space' : 'failed');
+    } finally {
+      s.busy = wasBusy;
+    }
+  }
+  function waitForConfirmation() {
+    s.qr = null;
+    s.backup = { folder: s.backup.folder, status: 'idle' };
+    phase('review', '授权成功。请选择是否备份存档，然后确认更新。');
+    return new Promise((resolve, reject) => {
+      const timer = setInterval(() => {
+        if (['copying', 'choosing'].includes(s.backup.status)) return;
+        clearInterval(timer);
+        ctx.confirm = null;
+        reject(Error('确认已超时。未开始更新，请重新授权。'));
+      }, 15 * 60 * 1000);
+      ctx.confirm = () => {
+        ctx.confirm = null;
+        clearInterval(timer);
+        resolve();
+      };
+    });
+  }
   function log(text) {
     s.log.unshift({ at: new Date().toLocaleTimeString('zh-CN', { hour12: false }), text });
     s.log.length = Math.min(s.log.length, 80);
@@ -56,6 +107,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     log(msg);
   }
   function reset() {
+    s.trace = [];
     s.diagnostic = null;
     s.done = { download: 0, patch: 0, verify: 0, old: 0 };
     s.depot = null;
@@ -68,6 +120,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     refreshRoute();
     s.saved = profile.saved();
     s.install = null;
+    s.catalog = [];
     s.totals = null;
     s.recovery = false;
     g = null;
@@ -75,6 +128,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.steam = L.client();
     g = L.locate();
     if (!g) return phase('missing', '没有找到 Steam 版 ARK，请检查库目录或在 Steam 中完成安装。');
+    s.catalog = localCatalog(g);
     s.install = {
       build: g.build,
       target: g.target,
@@ -92,7 +146,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.totals = plan.totals;
     for (const d of s.install.depots) {
       const j = plan.jobs.find((x) => x.d.id === d.id);
-      if (j) Object.assign(d, { counts: j.counts, files: j.plan.files.length });
+      if (j?.plan.files.length) Object.assign(d, { counts: j.counts, files: j.plan.files.length });
     }
     s.totals.old = plan.jobs.reduce(
       (sum, j) => sum + j.plan.files.reduce((n, f) => n + f.oldSize, 0),
@@ -116,10 +170,18 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
   function counter(type) {
     let t = Date.now(),
       prev = s.done[type];
-    return (n, d) => {
+    return (n, d, filename) => {
       s.done[type] += n;
       if (d) s.depot = d.id;
       const now = Date.now();
+      if (filename) {
+        const file = path.win32.basename(filename).slice(0, 240);
+        const last = s.trace.at(-1);
+        if (last?.file !== file || last.phase !== type || now - last.at >= 650) {
+          s.trace.push({ at: now, phase: type, file, depot: d.id, done: s.done[type] });
+          if (s.trace.length > 80) s.trace.shift();
+        }
+      }
       if (now - t >= 1000) {
         s.speed = ((s.done[type] - prev) * 1000) / (now - t);
         t = now;
@@ -194,8 +256,20 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       );
       s.authorized = true;
       await gate();
+      await waitForConfirmation();
+      if (ctx.cancel) {
+        phase('ready', '已取消本次更新，未开始下载或写入。');
+        return;
+      }
+      await gate();
+      E.checkIdle(g);
+      const free = fs.statfsSync(g.root);
+      if (free.bavail * free.bsize + E.cacheSize(g, jobs) < totals.reserve)
+        throw Error('游戏盘剩余空间不足，请释放空间后重新检测。');
       phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
-      E.checkRemote(g, jobs, await net.metadata(client, g));
+      const apps = await net.metadata(client, g);
+      E.checkRemote(g, jobs, apps);
+      s.catalog = await enrichCatalog(s.catalog, g.depots, apps, client);
       const fetch = net.downloader(client, { report: log });
       await gate();
       phase('download', '正在下载并校验增量数据。');
@@ -205,8 +279,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       if (!s.recovery) {
         phase('old', '在写入之前核对原文件，可能需要几分钟。');
         const next = counter('old');
-        await E.verifyOld(g, jobs, async (n) => {
-          next(n);
+        await E.verifyOld(g, jobs, async (n, d, file) => {
+          next(n, d, file);
           await gate();
         });
       }
@@ -229,6 +303,13 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       phase('commit', '校验通过，正在提交安装记录。请保持程序运行。');
       E.commit(g, jobs, record);
       s.install.build = g.target;
+      for (const item of s.install.depots) {
+        const job = jobs.find((j) => j.d.id === item.id);
+        if (job) {
+          s.install.size += job.size - item.size;
+          item.size = job.size;
+        }
+      }
       s.recovery = false;
       s.depot = null;
       phase('finished', '全部变更文件已校验，可重新打开 Steam。');
@@ -263,6 +344,19 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
   }
   function action(key) {
+    const saving = ['choosing', 'copying'].includes(s.backup.status);
+    if (key === 'backup' || key === 'choose-folder') {
+      check(g && !s.noticeRequired && !saving && (!s.busy || (s.phase === 'review' && ctx?.confirm)), 'Backup unavailable');
+      void saveGame(key === 'choose-folder');
+      return;
+    }
+    if (key === 'confirm-update' || key === 'confirm-skip' || (key === 'cancel' && s.phase === 'review')) {
+      check(s.phase === 'review' && ctx?.confirm && s.authorized && !saving, 'Confirmation unavailable');
+      if (key === 'confirm-update') check(s.backup.status === 'verified', 'Backup not verified');
+      if (key === 'cancel') ctx.cancel = true;
+      ctx.confirm();
+      return;
+    }
     if (['lang-system', 'lang-zh', 'lang-en'].includes(key)) {
       const next = key.slice(5);
       profile.saveLanguage(next);

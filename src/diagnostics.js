@@ -4,6 +4,7 @@ const stages = {
   scan: '检测安装',
   ready: '更新前检查',
   auth: '登录授权',
+  review: '更新前检查',
   metadata: '核对清单',
   download: '下载数据',
   old: '检查原始文件',

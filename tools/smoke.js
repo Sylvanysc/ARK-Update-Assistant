@@ -8,7 +8,9 @@ const { once } = require('events');
 async function test() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ark-portable-'));
   const exe = path.join(dir, 'ARK-Update-Assistant.exe');
-  fs.copyFileSync(path.resolve('dist/ARK-Update-Assistant.exe'), exe);
+  fs.copyFileSync(path.resolve(process.argv.includes('--versioned')
+    ? 'dist/ARK-Update-Assistant-v' + require('../package.json').version + '.exe'
+    : 'dist/ARK-Update-Assistant.exe'), exe);
   const child = spawn(exe, ['--no-browser'], {
     cwd: dir,
     env: { ...process.env, LOCALAPPDATA: dir },
@@ -25,10 +27,11 @@ async function test() {
     const url = first.toString().match(/http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64}/)[0];
     const { origin, hash } = new URL(url);
     const headers = { 'X-ARK-Page': hash.slice(1), Origin: origin };
-    for (const part of ['/', '/app.js', '/i18n.js', '/style.css', '/island.svg']) {
+    for (const part of ['/', '/app.js', '/i18n.js', '/style.css', '/island.svg', '/terminal', '/terminal.js', '/terminal.css']) {
       const response = await fetch(origin + part);
       assert.equal(response.status, 200);
-      assert((await response.text()).length > 1000);
+      const asset = part === '/' ? 'index.html' : part === '/terminal' ? 'terminal.html' : part.slice(1);
+      assert.equal(await response.text(), fs.readFileSync(path.join('web',asset),'utf8'), asset);
     }
     let data;
     do {
@@ -37,7 +40,23 @@ async function test() {
     } while (data.phase === 'scan');
     console.log('Standalone scan', data.phase, 'depots', data.install?.depots.length);
     assert(['current', 'ready', 'missing', 'blocked'].includes(data.phase));
+    if (data.install) {
+      const ids = new Set(data.install.depots.map((d) => d.id));
+      const present = data.catalog.filter((d) => ids.has(d.id));
+      assert.equal(present.length, ids.size);
+      assert(present.every((d) => d.en && d.zh));
+      console.log('Catalog installed / not installed / other:', present.length,
+        data.catalog.filter((d) => d.id && !ids.has(d.id)).length, data.catalog.filter((d) => !d.id).length);
+    }
     assert(data.noticeRequired && !data.saved);
+    assert.equal(data.backup.status, 'idle');
+    assert.equal((await fetch(origin + '/progress')).status, 403);
+    const feed = await (await fetch(origin + '/progress', { headers })).json();
+    assert.deepEqual(feed.trace, []);
+    assert(!('backup' in feed || 'qr' in feed));
+    for (const body of ['backup', 'confirm-update','confirm-skip']) {
+      assert.equal((await fetch(origin + '/action', {method:'POST',headers,body})).status,409);
+    }
     assert.equal(data.network.mode, 'system');
     assert.equal(data.languageMode, 'system');
     assert(['zh', 'en'].includes(data.language));

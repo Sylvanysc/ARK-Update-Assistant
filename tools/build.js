@@ -49,7 +49,8 @@ async function pack() {
   assert(!body.includes('/system.pem') && body.includes(pem.split('\n')[0].trim()));
   fs.writeFileSync('dist/inputs.json', JSON.stringify(Object.keys(result.metafile.inputs)));
   const assets = Object.fromEntries(
-    ['index.html', 'style.css', 'i18n.js', 'app.js', 'island.svg'].map((k) => [k, 'web/' + k]),
+    ['index.html', 'style.css', 'i18n.js', 'app.js', 'island.svg',
+      'terminal.html', 'terminal.js', 'terminal.css'].map((k) => [k, 'web/' + k]),
   );
   fs.writeFileSync(
     'dist/sea.json',
@@ -61,7 +62,9 @@ async function pack() {
     }),
   );
   execFileSync(process.execPath, ['--experimental-sea-config', 'dist/sea.json'], { stdio: 'inherit' });
-  const output = 'dist/ARK-Update-Assistant.exe';
+  const output = process.argv.includes('--versioned')
+    ? 'dist/ARK-Update-Assistant-v' + require('../package.json').version + '.exe'
+    : 'dist/ARK-Update-Assistant.exe';
   const exe = 'dist/build-' + process.pid + '.exe';
   fs.copyFileSync(process.execPath, exe);
   // The packaged app is unsigned. The Node.js signature covers only the original runtime.
