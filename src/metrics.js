@@ -20,7 +20,7 @@ async function request(profile,event) {
       const req=https.request(body?endpoint:summaryURL,{
         agent:session.agent,method:body?'POST':'GET',
         headers:body?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}:{},
-        signal:AbortSignal.timeout(body?3000:7000),
+        signal:AbortSignal.timeout(body?15000:10000),
       },res=>{
         res.on('error',reject);
         if(res.statusCode!==(body?204:200)){res.resume();reject(Error('Counter unavailable'));return;}
@@ -51,7 +51,7 @@ function counter(profile,send=event=>request(profile,event),read=()=>request(pro
   }
   let active,reading;
   const initial=load();
-  const state={enabled:initial.enabled,total:initial.cached?.total??null,status:'cached'};
+  const state={pending:initial.queue.length,enabled:initial.enabled,total:initial.cached?.total??null,status:'cached'};
   async function processEvents() {
     const batch=load().queue;
     for(const {id} of batch) {
@@ -61,6 +61,7 @@ function counter(profile,send=event=>request(profile,event),read=()=>request(pro
       const current=load();
       current.queue=current.queue.filter(x=>x.id!==id);
       profile.saveCounter(current);
+      state.pending=current.queue.length;
     }
   }
   return {
@@ -71,12 +72,15 @@ function counter(profile,send=event=>request(profile,event),read=()=>request(pro
       if(!row.enabled)row.queue=[];
       profile.saveCounter(row);
       state.enabled=row.enabled;
+      state.pending=row.queue.length;
     },
     committed() {
       const row=load();
       if(!row.enabled)return;
       row.queue.push({id:randomUUID(),created:Date.now()});
+      row.queue=row.queue.slice(-128);
       profile.saveCounter(row);
+      state.pending=row.queue.length;
     },
     flush() {
       if(!active) active=processEvents().then(()=>true,()=>false).finally(()=>{active=null;});

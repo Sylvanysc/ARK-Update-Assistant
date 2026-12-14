@@ -949,6 +949,7 @@ dialog label input {
   color: var(--teal);
 }
 .summary {
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   border: 1px solid #d9e7e2;
   border-radius: 10px;

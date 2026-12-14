@@ -48,6 +48,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     check(!s.busy && !s.noticeRequired, '请在空闲时设置网络。');
     const config = network.normalize(value);
     profile.saveNetwork(config);
+    s.probe=null;
     refreshRoute();
     log('网络设置已保存 · ' + s.network.label);
   }
@@ -68,7 +69,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       nextSend=now+60000;
       void metrics.flush().then(ok=>{
         attempts=ok?0:Math.min(6,attempts+1);
-        nextSend=Date.now()+60000*(2**attempts)+Math.random()*5000;
+        nextSend=Date.now()+(ok?60000:15000*(2**(attempts-1)))+Math.random()*5000;
       });
     }
   }
@@ -184,6 +185,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.history = null;
     s.alert = '';
     s.prep = {libraries:0,skipped:0};
+    s.manifestCheck=s.comparison=null;
     s.choices = [];
     s.manual = !!selected;
     s.gameRoot = null;
@@ -215,7 +217,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.prep.pending = g.pending;
     if (s.prep.skipped) log('已跳过异常的 Steam 游戏库。');
     s.updateSpace = profile.updateSpace(g.build);
-    s.catalog = localCatalog(g);
+    let baseInfo;
+    s.catalog = localCatalog(g, info => { baseInfo=info; });
     s.install = {
       build: g.build,
       target: g.target,
@@ -234,7 +237,10 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       return phase('current', '已安装版本与本机 Steam 记录一致。');
     }
-    plan = E.localPlan(g,s.prep);
+    // Reuse the existing scan. No extra appinfo read or directory walk.
+    plan = E.localPlan(g,s.prep, markers => {
+      s.manifestCheck=require('./manifest-check').compareLocal(g,markers,baseInfo);
+    });
     s.totals = plan.totals;
     for (const d of s.install.depots) {
       const j = plan.jobs.find((x) => x.d.id === d.id);
@@ -369,8 +375,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       check(before >= (await E.space(g,plan,s.recovery)).needed,
         '游戏盘剩余空间不足，请释放空间后重新检测。','ARK-2001');
       phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
-      const apps = await net.metadata(client, g);
-      E.checkRemote(g, jobs, apps);
+      const apps = await net.checkedMetadata(client,g,jobs,gate);
       await net.verifyManifests(client, checks, gate);
       s.catalog = await enrichCatalog(s.catalog, g.depots, apps, client);
       const fetch = net.downloader(client, { report: log });
@@ -473,6 +478,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     } catch (e) {
       const wasWrite = ['patch', 'verify', 'commit'].includes(s.phase);
       s.diagnostic = diagnostic(s.phase, e);
+      if(e.comparison&&s.phase==='metadata')s.comparison=e.comparison;
       if (!wasWrite && (e.code === 'INSTALL_REDIRECT' || s.phase === 'scan' && /^ARK-/.test(s.diagnostic.code) && s.diagnostic.code === e.code)) {
         phase('blocked', e.message);
         return;
@@ -537,6 +543,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       return;
     }
     check(!s.busy, '有任务正在运行');
+    if (key === 'probe') {
+      check(!s.noticeRequired,'请先阅读安全声明');
+      s.probe={checking:true};
+      void task(async()=>{
+        try{s.probe=await require('./steam-directory').probe(profile.network())}
+        catch{s.probe={login:{code:'PROXY'},content:{code:'PROXY'}}}
+      });
+      return;
+    }
     if (key === 'forget') {
       profile.forget();
       s.saved = profile.saved();

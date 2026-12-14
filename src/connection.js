@@ -4,7 +4,7 @@ const SteamUser = require('steam-user');
 const { LoginSession, EAuthTokenPlatformType } = require('steam-session');
 const QR = require('qrcode');
 const { check, APP } = require('./local');
-const { codeOf } = require('./diagnostics');
+const { codeOf, diagnostic } = require('./diagnostics');
 const { passwordLogin } = require('./password');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function timed(task, ms) {
@@ -19,6 +19,15 @@ function timed(task, ms) {
 function friendly(e, stage) {
   const m = String(e.message || '');
   const code = codeOf(e);
+  const kind=diagnostic(stage,e).code;
+  if(kind==='ARK-3002')return 'Steam 登录服务器目录不可用。请先运行网络检测，检查代理或更换可信网络。';
+  if(kind==='ARK-3004')return '本次授权不可用，请重新检测';
+  if(kind==='ARK-3101')return '数据块下载被拒绝（HTTP 403）。请在 Steam 核对助手登录账号的游戏和地图权限，不要反复重试。';
+  if(kind==='ARK-3102')return '未找到支持 HTTPS 的 Steam 内容服务器。请换用可信网络，或使用 Steam 更新。';
+  if(kind==='ARK-3103')return 'Steam 下载目录格式异常，无法选择节点。请检查网络或代理。';
+  if(kind==='ARK-3104')return '清单下载被拒绝（HTTP 403）。请在 Steam 确认游戏和地图权限。';
+  if(code==='TLS')return '无法验证安全连接。请检查系统时间和代理，不要关闭证书验证。';
+  if(e.directory && code==='HTTP 403')return 'Steam 服务器目录请求被拒绝。请运行网络检测并检查代理。';
   if (/Proxy CONNECT|establish tunnel|proxy authentication|HTTP error 407/i.test(m))
     return '代理连接失败，请检查网络设置和代理服务。';
   if (code === 'HTTP 304')
@@ -106,6 +115,10 @@ function logout(ctx) {
 // does not await the response handler. Finish that step before starting a patch
 // and translate a rejected renewal into a normal login error.
 class UpdateClient extends SteamUser {
+  async getContentServers(app) {
+    const servers=await require('./steam-directory').directory(this,app,()=>super.getContentServers(app));
+    return {servers};
+  }
   _getProxyAgent() {
     return this.routeAgent || super._getProxyAgent();
   }
@@ -214,6 +227,21 @@ async function metadata(client, g) {
   const { apps } = await timed(client.getProductInfo(ids, [], true), 45000);
   return apps;
 }
+async function checkedMetadata(client,g,jobs,gate,query=module.exports.metadata){
+  const {checkRemote}=require('./engine');
+  for(let attempt=0;attempt<2;attempt++){
+    await gate();
+    try{
+      const apps=await query(client,g);
+      await gate();
+      checkRemote(g,jobs,apps);
+      return apps;
+    }catch(e){
+      if(attempt||!(e.code==='ARK-3201'||retryable(e)))throw e;
+      await delay(750);
+    }
+  }
+}
 async function discover(user, d) {
   const { servers } = await user.getContentServers(d.owner);
   const available = servers.filter(
@@ -222,7 +250,7 @@ async function discover(user, d) {
       /^[a-z0-9.-]+$/i.test(s.Host) &&
       (!s.vhost || /^[a-z0-9.-]+$/i.test(s.vhost)),
   );
-  check(available.length, '未找到支持 HTTPS 的 Steam 内容服务器');
+  check(available.length, '未找到支持 HTTPS 的 Steam 内容服务器','ARK-3102');
   const unique = new Map();
   for (const s of available) {
     const key = (s.Host + '|' + (s.vhost || s.Host)).toLowerCase();
@@ -258,19 +286,23 @@ async function verifyManifests(client, jobs, gate = async () => {}) {
         }
         break;
       } catch (e) {
+        if(codeOf(e)==='HTTP 403')throw Object.assign(Error('Manifest HTTP 403'),{code:'ARK-3104'});
         if (!retryable(e) || server === nodes[Math.min(2, nodes.length - 1)].server) throw e;
         await gate();
       }
     }
     const mismatch = 'Steam 在线目标清单与本机内容不一致，已停止。请刷新下载或验证游戏。';
-    check(Buffer.isBuffer(raw?.manifest) && raw.manifest.length <= 128 * 1024 ** 2, mismatch);
-    const m = Content.parse(raw.manifest);
-    check(Number(m.depot_id) === d.id && String(m.gid_manifest) === d.target, mismatch);
+    check(Buffer.isBuffer(raw?.manifest) && raw.manifest.length <= 128 * 1024 ** 2, mismatch,'ARK-3205');
+    let m;
+    try { m=Content.parse(raw.manifest); } catch { check(false,mismatch,'ARK-3205'); }
+    check(Number(m.depot_id) === d.id && String(m.gid_manifest) === d.target, mismatch,'ARK-3205');
     if (m.filenames_encrypted) {
       const { key } = await timed(client.getDepotDecryptionKey(d.owner, d.id), 45000);
       Content.decryptFilenames(m, key);
     }
-    check(fingerprint(normalize(m)) === targetHash, mismatch);
+    let remoteHash;
+    try { remoteHash=fingerprint(normalize(m)); } catch { check(false,mismatch,'ARK-3205'); }
+    check(remoteHash === targetHash, mismatch,'ARK-3205');
   }
 }
 function downloader(user, { report = () => {}, wait = delay } = {}) {
@@ -338,4 +370,4 @@ function retryable(e) {
     codeOf(e),
   ) || /socket hang up|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i.test(e.message);
 }
-module.exports = { verifyManifests, friendly, signIn, logout, metadata, downloader };
+module.exports = { checkedMetadata, verifyManifests, friendly, signIn, logout, metadata, downloader };

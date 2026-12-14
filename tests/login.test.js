@@ -164,7 +164,18 @@ test('real client adapter waits for renewal, handles rejection before updating a
     /续期失败/,
   );
   rejectRenewal = false;
-  await signIn(a.ctx, () => {}, a.options);
+  const client=await signIn(a.ctx, () => {}, a.options);
+  let calls=0;
+  t.mock.method(client,'_apiRequest',async (method,iface,name)=>{
+    assert.equal(name,'GetServersForSteamPipe');
+    calls++;
+    return {response:{servers:[{type:'CDN',host:'example.invalid',https_support:'mandatory'}]}};
+  });
+  for(const app of [2399830,2399830,42]){
+    const {servers}=await client.getContentServers(app);
+    assert.equal(servers[0].Host,'example.invalid');
+  }
+  assert.equal(calls,1);
   logout(a.ctx);
   assert(a.db.load().endsWith('.rotation'));
 });

@@ -30,17 +30,20 @@ const systemCodes = [
   'ENETUNREACH',
 ];
 function codeOf(e) {
-  if (/^ARK-(?:100[1-5]|110[1-9]|200[12]|3001|3101|400[12]|5001)$/.test(e?.code)) return e.code;
+  if (/^ARK-(?:100[1-5]|110[1-9]|200[12]|300[1-6]|310[1-4]|320[1-5]|400[12]|5001)$/.test(e?.code)) return e.code;
   const text = String(e?.message || '');
   const http =
     e?.statusCode ??
     e?.response?.status ??
+    (Number.isInteger(e?.code) && e.code>=300 && e.code<600 ? e.code : undefined) ??
     text.match(/\bHTTP(?:\/[\d.]+)?(?:\s+(?:error|status))?[\s:]+([3-5]\d\d)\b/i)?.[1];
   if (/Proxy CONNECT|establish tunnel|proxy authentication/i.test(text)) return 'PROXY';
   if (/^[3-5]\d\d$/.test(String(http))) return 'HTTP ' + http;
   if (Number.isInteger(e?.eresult) && e.eresult > 0 && e.eresult <= 999)
     return 'Steam EResult ' + e.eresult;
   if (systemCodes.includes(e?.code)) return e.code;
+  if (/socket hang up|ECONNRESET/i.test(text)) return 'ECONNRESET';
+  if (/^(ERR_TLS_|CERT_|UNABLE_TO_VERIFY|SELF_SIGNED|DEPTH_ZERO)/.test(e?.code||'')) return 'TLS';
   if (/timeout|timed out/i.test(text)) return 'TIMEOUT';
   if (text.startsWith('已取消')) return 'CANCELLED';
   return 'UNKNOWN';
@@ -48,9 +51,15 @@ function codeOf(e) {
 // No raw exception text, URL, credentials, file names or log data in issue links.
 function diagnostic(phase, e) {
   const raw = codeOf(e);
-  const code = phase === 'scan' && raw === 'UNKNOWN' ? 'ARK-1099'
+  const msg=String(e?.message||'');
+  const code = phase === 'auth' && raw === 'UNKNOWN' && /CM list|GetCMListForConnect|no (?:available )?CMs|no Steam servers available/i.test(msg) ? 'ARK-3002'
+    : phase === 'auth' && raw === 'UNKNOWN' && /登录初始化或续期失败/.test(msg) ? 'ARK-3003'
+    : phase === 'auth' && raw === 'UNKNOWN' && /本次授权不可用|需要重新扫码/.test(msg) ? 'ARK-3004'
+    : phase === 'auth' && raw === 'UNKNOWN' && /交互式控制台|不能为空/.test(msg) ? 'ARK-3005'
+    : phase === 'auth' && raw === 'UNKNOWN' && /代理地址|代理配置/.test(msg) ? 'ARK-3006'
+    : phase === 'scan' && raw === 'UNKNOWN' ? 'ARK-1099'
     : phase === 'auth' && raw === 'UNKNOWN' ? 'ARK-3001'
-    : phase === 'download' && raw === 'HTTP 403' ? 'ARK-3101'
+    : phase === 'download' && !e?.directory && raw === 'HTTP 403' ? 'ARK-3101'
     : raw === 'EBUSY' ? 'ARK-4002' : raw;
   return { stage: Object.hasOwn(stages, phase) ? stages[phase] : '其他', code };
 }

@@ -53,7 +53,11 @@ test('Steam protobuf HTTPS comparison rejects a substituted manifest with unchan
   await verifyManifests(client,jobs);
   assert.equal(calls,2);
   data = binary('abe');
-  await assert.rejects(verifyManifests(client,jobs), /在线目标清单/);
+  await assert.rejects(verifyManifests(client,jobs), {code:'ARK-3205'});
+  let denials=0;
+  client.getRawManifest=async()=>{denials++;throw Error('HTTP error 403')};
+  await assert.rejects(verifyManifests(client,jobs), {code:'ARK-3104'});
+  assert.equal(denials,2);
   client.getContentServers = async()=>({servers:[{Host:'example.invalid',https_support:'none'}]});
   await assert.rejects(verifyManifests(client,jobs), /HTTPS/);
   const a=manifest('abc'), b=manifest('abc');

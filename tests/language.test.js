@@ -44,7 +44,7 @@ test('preference survives restart, resets to system and stays separate from noti
 });
 
 test('all static Chinese interface and engine labels have English translations', () => {
-  const names = ['layout', 'guard', 'plan', 'controller', 'engine', 'local', 'network', 'diagnostics', 'profile', 'connection', 'password'];
+  const names = ['layout', 'guard', 'plan', 'controller', 'engine', 'local', 'network', 'diagnostics', 'profile', 'connection', 'password', 'steam-directory', 'manifest-check'];
   const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   const check = (s) => {
     if (s === '简体中文') return; // Language choices always use their own names.

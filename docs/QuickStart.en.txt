@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · v0.7.1
+ARK Update Assistant · Windows x64 · v0.7.2
 https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
@@ -6,6 +6,11 @@ Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use 
 Successful update counter
 
 After verification and commit, the assistant sends a random ID to a Cloudflare counter by default to prevent duplicates. It sends no version, account, path or log data. You can disable reporting on the dashboard or before confirming an update. This also clears queued reports. Providers may see your IP address. The dashboard adds a fixed baseline of 127 (182 historical ZIP downloads at an assumed 70%, rounded) to reported updates across all versions, synced hourly from GitHub.
+
+Network and manifest checks
+
+If your connection works, update as usual. Network check queries public Steam directories only when clicked. Results do not guarantee sign-in or download access. For HTTP 403, check game and map access in Steam and avoid repeated attempts.
+Compare manifests reuses local scan data. Online verification is still required. Retry later for ARK-3201. Prepare the update again in Steam for ARK-3202 through 3204. For recurring conflicts or ARK-3205, verify game files in Steam.
 
 Installation and recovery
 

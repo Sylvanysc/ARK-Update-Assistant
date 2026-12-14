@@ -201,6 +201,62 @@ function networkSettings() {
   });
 }
 $('network').onclick = networkSettings;
+const numberId = x=>/^[1-9]\d{0,19}$/.test(String(x))?String(x):'—';
+function manifestRows(s) {
+  const m=s.manifestCheck,c=s.comparison,rows=[];
+  if(m) rows.push(tr('本体内容库')+' 2399831   ·   Build '+numberId(m.from)+' → '+numberId(m.to),
+    tr('已安装清单')+'  '+numberId(m.installed),tr('更新计划')+'  '+numberId(m.planned),
+    tr('本机缓存的目标')+'  '+numberId(m.cached));
+  if(c) rows.push(tr('在线核对')+'  '+numberId(c.depot)+'   ·   Build '+numberId(c.build),
+    tr('已安装清单')+'  '+numberId(c.installed),tr('核对目标')+'  '+numberId(c.planned),
+    tr('在线清单')+'  '+numberId(c.online));
+  return rows;
+}
+$('inspectManifest').onclick=()=>{
+  modal('manifest','清单对照');
+  const hints={
+    match:'本机计划与缓存一致，仍需在线验证。',
+    different:'本机计划与缓存不一致。请在 Steam 重新准备更新。',
+    multiple:'发现多个更新目标。请在 Steam 重新准备更新。',
+    unchanged:'本体清单未变，更新可能只涉及其他内容库。',
+    source:'差分文件的起始清单与安装记录不同，请在 Steam 重新准备更新。',
+    missing:'未找到本体的差分文件。请等待 Steam 完成准备。',
+    unknown:'没有与目标版本对应的完整缓存，暂时无法离线判断。'
+  };
+  if(actual.manifestCheck) note(hints[actual.manifestCheck.status]||hints.unknown);
+  if(actual.comparison) note(actual.message);
+  $('content').append(element('pre',manifestRows(actual).join('\n'),'summary'));
+  note('「—」表示没有可用数据。离线结果仅供参考，无法代替在线校验。');
+  button('知道了',close);
+};
+function probeRows(p) {
+  if(!p?.login||!p.content)return [];
+  return [[tr('登录服务器目录'),p.login],[tr('HTTPS 内容目录'),p.content]].map(([name,r])=>{
+    const code=/^(OK|ARK-3\d{3}|PROXY|TLS|TIMEOUT|HTTP [345]\d\d|E[A-Z_]{2,20})$/.test(r.code)?r.code:'UNKNOWN';
+    const count=Number.isSafeInteger(r.count)?'   ·   '+tr('节点数')+' '+r.count:'';
+    return name+'   '+code+count+(Number.isSafeInteger(r.ms)?'   ·   '+r.ms+' ms':'');
+  });
+}
+function showProbe(p){
+  if(dialog!=='probe'||p?.checking||!p?.login||$('probeDone'))return;
+  const result=$('probeStatus');
+  result.id='probeDone';
+  result.textContent=probeRows(p).join('\n');
+  if(p.login.code==='OK'&&p.content.code==='OK')note('两个目录均可访问。可关闭此窗口继续。');
+  else if([p.login.code,p.content.code].includes('TLS'))note('无法验证安全连接。请检查系统时间和代理，不要关闭证书验证。');
+  else note('请检查网络设置。未使用代理时可尝试直连或切换手机热点。遇到 403 或 429 请勿反复重试。');
+  button('知道了',close);
+}
+$('probe').onclick=async()=>{
+  modal('probe','网络检测');
+  note('仅通过当前网络设置查询 Steam 公开目录，不登录、不下载游戏。检测结果不能保证账号授权或实际下载成功。');
+  const status=element('pre','正在检测网络…','summary');
+  status.id='probeStatus';
+  status.setAttribute('role','status');
+  $('content').append(status);
+  await send('probe');
+  if(dialog==='probe'&&!actual.probe)status.textContent=tr('检测未启动，请在空闲时重试。');
+};
 let expanded = false, lastScan = '', lastHistory = '', lastChoices = '';
 function checks(s) {
   const a = s.prep || {};
@@ -212,6 +268,9 @@ function checks(s) {
 function paintPrep(s) {
   $('prep').hidden = !!sim;
   if (sim) return;
+  $('inspectManifest').hidden=!(s.manifestCheck||s.comparison);
+  $('probe').disabled=!!s.busy;
+  if(dialog==='probe')showProbe(s.probe);
   const key = [s.phase,s.diagnostic?.code,s.manual].join('/');
   if (key !== lastScan) {
     expanded = ['blocked','missing','error'].includes(s.phase);
@@ -333,6 +392,7 @@ function feedback(experience = false) {
     tr('已安装内容库')+'  '+count(actual.install?.depots?.length),
     tr('恢复模式')+'  '+(actual.recovery?'ON':'OFF'),
     tr('网络设置')+'  '+(['manual','direct','system'].includes(actual.network?.mode)?actual.network.mode:'—'),
+    ...manifestRows(actual), ...probeRows(actual.probe),
     ...checks(actual).map(([name,ok])=>(ok?'✓  ':'○  ')+tr(name))
   ].join('\n');
   note('将前往公开的 GitHub Issues。下列信息会预填到草稿中，提交前仍可编辑。');
@@ -402,6 +462,7 @@ const countDescription='助手从 GitHub 读取成功上报次数。默认在更
 $('countInfo').onclick=()=>{
   modal('metrics','成功更新统计');
   note(countDescription);
+  if(actual.metrics?.pending)note('有待发送的成功记录。助手将在空闲时自动重试，不影响更新。');
   note('统计开启前的 182 次 ZIP 下载按 70% 折算为 127 次，基数固定。此后只加通过校验并提交安装记录的成功上报。重复下载和多次更新都可能计入，不能据此计算用户数或成功率。');
   note('GitHub 每小时同步一次，显示可能延迟。离线时最多保留待发送记录 7 天，关闭上报会清空队列。服务端仅保留编号摘要约 30 天，不公开明细。');
   button('知道了',close);
@@ -687,7 +748,7 @@ function paint(s) {
   text('network', sim ? '网络 · 演示' : tr(s.network?.label || '网络设置') + ' ⚙');
   $('failure').hidden =
     !!sim || (!['blocked', 'error', 'missing'].includes(p) && s.diagnostic?.code!=='ARK-5001') || s.diagnostic?.code === 'CANCELLED';
-  text('fault', s.diagnostic ? tr(s.diagnostic.stage) + ' · ' + s.diagnostic.code : titles[p]);
+  text('fault', s.diagnostic ? tr(s.diagnostic.stage) + ' · ' + s.diagnostic.code + (s.comparison?.depot?' · '+numberId(s.comparison.depot):'') : titles[p]);
   $('demo').disabled = s.busy && !sim;
   text('demo', sim ? '退出演示' : '体验演示');
   $('quit').disabled = !!sim || s.busy;
@@ -752,6 +813,9 @@ function paint(s) {
           : null,
     );
     bind('alt', '退出演示', leave);
+  } else if (s.probe?.checking) {
+    bind('main','正在检测网络…',null);
+    bind('alt','',null);
   } else if (p === 'ready') {
     bind('main', s.recovery ? '恢复更新' : '登录并准备更新', authorize);
     bind('alt', '重新检测', () => send('scan'));

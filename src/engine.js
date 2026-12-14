@@ -80,7 +80,7 @@ function summarize(jobs) {
   totals.reserve = totals.cache + totals.grow + 2 * GiB;
   return totals;
 }
-function localPlan(g, report = {}) {
+function localPlan(g, report = {}, onMarkers) {
   check(g.target !== g.build,'Steam 尚未生成目标版本。请在下载页开始更新，准备完成后暂停并重新检测。','ARK-1101');
   report.target = true;
   check(
@@ -91,6 +91,7 @@ function localPlan(g, report = {}) {
   const dir = path.join(g.apps, 'downloading');
   if (fs.existsSync(dir)) plain(dir, true);
   const markers = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  onMarkers?.(markers);
   const jobs = [];
   for (const d of g.depots) {
     const matches = markers
@@ -179,17 +180,7 @@ async function space(g,plan,recover,writing=false) {
   const needed = writing ? totals.grow + 2 * GiB - allocated : totals.reserve - cached - allocated;
   return {allocated,cached,needed};
 }
-function checkRemote(g, jobs, apps) {
-  const base = apps[g.appId || 2399830]?.appinfo?.depots;
-  check(String(base?.branches?.public?.buildid) === g.target, 'Steam 上的版本已改变，请重新检查更新');
-  for (const d of g.depots) {
-    const m = apps[d.owner]?.appinfo?.depots?.[d.id]?.manifests?.public || base[d.id]?.manifests?.public;
-    check(
-      m && String(m.gid || m) === (jobs.find((j) => j.d.id === d.id)?.d.target || d.old),
-      '内容库 ' + d.id + ' 的在线清单不匹配，请在 Steam 刷新更新',
-    );
-  }
-}
+const {checkRemote}=require('./manifest-check');
 function validateSource(g, jobs, recover) {
   const names = new Set();
   for (const j of jobs)

@@ -93,11 +93,15 @@ function mergeCatalog(seed, installed, get) {
   return result;
 }
 
-function localCatalog(g) {
+function localCatalog(g, onBase) {
   let cache;
   try {
     if (g.steam) cache = openProducts(g.steam);
-    return mergeCatalog(products, g.depots, (id) => cache?.get(id));
+    return mergeCatalog(products, g.depots, (id) => {
+      const data = cache?.get(id);
+      if (id === APP) onBase?.(data);
+      return data;
+    });
   } catch {
     return mergeCatalog(products, g.depots, () => undefined);
   } finally {

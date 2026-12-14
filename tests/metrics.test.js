@@ -43,12 +43,16 @@ test('outbox survives restart, retries the same event without versions and honor
   assert.deepEqual(Object.keys(requests[0]),['id']);
   assert.match(requests[0].id,/^[a-f0-9-]{36}$/);
   offline=false;
+  assert.equal(one.state.pending,1);
   const next=counter(db,send);
+  assert.equal(next.state.pending,1);
   await next.flush();
+  assert.equal(next.state.pending,0);
   await next.flush();
   assert.equal(requests.length,2);
   assert.deepEqual(requests[0],requests[1]);
   next.committed();next.enable(false);
+  assert.equal(next.state.pending,0);
   const other=counter(db,send);
   assert.equal(other.enabled(),false);
   other.committed();
