@@ -1017,3 +1017,29 @@ dialog label input {
   color: #af3525;
   margin-top: 6px;
 }
+.modPanel { margin-top: 16px; }
+.modPanel .heading, .modActions, .modFoot, .modChange {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.modPanel .heading { margin-bottom: 14px; }
+.modActions button { font-size: 13px; }
+#modHelp { color: #08675a; background: #ebf6f2; border-radius: 16px; padding: 4px 10px; font-size: 12px; }
+#modHelp:hover { background: #d6eee7; }
+#modCheck { background: #087968; color: white; padding: 8px 14px; }
+#modCheck:hover:enabled { background: #055e51; }
+#modExport { border: 1px solid #c5dbd6; color: #166256; }
+.modGrid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
+.modGroup { background: #f5f9f8; border-radius: 11px; padding: 14px; }
+.modGroup strong, .modChange strong { font-size: 13px; color: #19594f; }
+.modRow { display:flex; justify-content:space-between; flex-wrap:wrap; gap: 3px; margin-top: 8px;
+  font-size: 12px; color: #526660; font-variant-numeric: tabular-nums; }
+.modRow b, .modChange b { color: #173732; }
+.modPanel .modWarn { color: #a64f12; font-size: 12px; }
+.modChange { color: #526660; border-top:1px solid #e5eeea; padding: 12px 0; font-size:12px; }
+.modFoot, .modNote { justify-content:space-between; font-size:12px; color:var(--sub); }
+.modNote { margin: 10px 0 12px; }
+.modTip { border-top:1px solid #e3ede9; padding-top: 10px; }
+.modTip strong { color:#09695d; }
+#content .modTip p { margin:4px 0 10px; line-height:1.55; }
+@media(max-width:1080px){.modGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.modGrid{grid-template-columns:1fr}.modActions{gap:6px}.modPanel .heading{gap:12px}}

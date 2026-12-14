@@ -4,14 +4,14 @@
 
 Short on disk space for an **ARK: Survival Ascended** update? This portable Windows x64 app reads the update queued by Steam, estimates how much free space you need, and can patch existing game files in place. It plans the update around the base game and the DLC you have installed.
 
-**[Download v0.6.0 for Windows x64 (35.07 MiB ZIP)](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.6.0/ARK-Update-Assistant-v0.6.0-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.6.0)
+**[Download v0.6.1 for Windows x64 (35.08 MiB ZIP)](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.6.1/ARK-Update-Assistant-v0.6.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.6.1)
 
-Extract the ZIP and run **ARK-Update-Assistant.exe** (96.53 MiB). You can back up saves without signing in. After Steam sign-in, the assistant waits for you to confirm the update.
+Extract the ZIP and run **ARK-Update-Assistant.exe** (96.56 MiB). You can back up saves without signing in. After Steam sign-in, the assistant waits for you to confirm the update.
 
 > [!WARNING]
 > **Back up `ShooterGame\Saved` outside the game folder before updating.** The assistant overwrites game files without keeping a full rollback copy. A power failure, forced shutdown, or failed verification may require a repair or a fresh download through Steam.
 >
-> Version `v0.6.0` is an unsigned community release. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
+> Version `v0.6.1` is an unsigned community release. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
 
 ## Language
 
@@ -38,7 +38,7 @@ This version handles changes to existing files. Use the Steam client for first i
 Before running the app, open PowerShell in the download folder and compare the result of this command with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.6.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.6.1-win-x64.zip -Algorithm SHA256
 ```
 
 ### Try the demo
@@ -46,6 +46,18 @@ Get-FileHash .\ARK-Update-Assistant-v0.6.0-win-x64.zip -Algorithm SHA256
 1. Extract the ZIP and run `ARK-Update-Assistant.exe`. No Node.js installation is required. Keep the console open while you use the local page in your default browser.
 2. Read the safety notice and scroll to the bottom. Click **I understand** to dismiss it for this session or **Don’t show again** to save that preference. Reopen **Safety notice** in the footer to change it later.
 3. Select **Try demo** → **Preview QR screen** → **Simulate approval**. Simulate a backup or select Skip, then click **Confirm update**. You can try pausing and resuming without signing in, downloading game data or changing game files. Select **Exit demo** when you're done.
+
+## Mod storage
+
+Close ARK and select **Mod storage → Check mods** below the DLC list. This read-only check works without Steam sign-in and leaves mods untouched.
+
+![Mod storage with demo data](docs/mod-health-en.png)
+
+- **Low space** — Compare free space on the game and system drives. Check temporary files, patch caches and Steam staging. The assistant records free space before and after the last successful update. Other disk activity affects that difference.
+- **Failed installs** — Compare folders with index entries. An unfinished update may explain a size mismatch. Back up saves before troubleshooting and avoid deleting mod folders, indexes or recovery caches.
+- **Slow downloads** — Check connection errors, timeouts and space warnings in the last 256 KiB of each of up to eight recent CurseForge logs. A request may generate multiple lines. Older entries may be unrelated to the current issue.
+
+Select [Having trouble?](docs/mod-help-en.png) for troubleshooting tips. **Export report** saves a local JSON file with the assistant version, timestamps and aggregate statistics. The assistant never uploads it. Review the file before sharing.
 
 ## Save backups and live terminal
 

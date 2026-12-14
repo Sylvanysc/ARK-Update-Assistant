@@ -111,6 +111,23 @@
         </div>
         <div class="empty" hidden id="empty"></div>
       </div>
+      <section class="card modPanel" aria-labelledby="modTitle">
+        <div class="heading">
+          <div class="modActions">
+            <h2 id="modTitle">模组空间统计</h2>
+            <button id="modHelp" aria-haspopup="dialog">遇到问题？</button>
+          </div>
+          <div class="modActions">
+            <button id="modExport" disabled>导出诊断报告</button>
+            <button id="modCheck" disabled>开始检测</button>
+          </div>
+        </div>
+        <div id="modReadout"></div>
+        <div class="modFoot">
+          <span id="modStatus" role="status"></span>
+          <span>只读检测 · 不会上传或清理文件</span>
+        </div>
+      </section>
       <footer>
         <span id="appVersion">ARK Update Assistant</span><button id="feedback">问题反馈 ↗</button
         ><button id="review">安全声明</button><button id="quit">退出助手</button>

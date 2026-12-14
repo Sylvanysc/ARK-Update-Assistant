@@ -63,8 +63,9 @@ async function pack() {
   );
   execFileSync(process.execPath, ['--experimental-sea-config', 'dist/sea.json'], { stdio: 'inherit' });
   const output = process.argv.includes('--versioned')
-    ? 'dist/ARK-Update-Assistant-v' + require('../package.json').version + '.exe'
+    ? 'dist/v' + require('../package.json').version + '/ARK-Update-Assistant.exe'
     : 'dist/ARK-Update-Assistant.exe';
+  fs.mkdirSync(path.dirname(output), {recursive:true});
   const exe = 'dist/build-' + process.pid + '.exe';
   fs.copyFileSync(process.execPath, exe);
   // The packaged app is unsigned. The Node.js signature covers only the original runtime.

@@ -4,9 +4,9 @@
 
 为 Windows x64 上的 Steam 版《方舟：生存飞升》准备的中英文双语免安装工具。在游戏盘空间有限时，先看本次更新要下载多少、需要多少临时空间，再决定是否原地更新。
 
-**[下载 v0.6.0 · Windows x64 免安装包（35.07 MiB）](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.6.0/ARK-Update-Assistant-v0.6.0-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.6.0)
+**[下载 v0.6.1 · Windows x64 免安装包（35.08 MiB）](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.6.1/ARK-Update-Assistant-v0.6.1-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.6.1)
 
-解压后运行 **ARK-Update-Assistant.exe**（96.53 MiB），无需安装 Node.js。新版支持独立备份、登录后确认更新、DLC 状态识别和实时文件进度。
+解压后运行 **ARK-Update-Assistant.exe**（96.56 MiB），无需安装 Node.js。新版本可在本机排查模组下载缓慢、安装中断和空间不足提示。
 
 > **建议先备份存档。** 原地更新直接改写游戏文件，没有完整回滚副本。断电、强制关闭或校验失败可能需要用 Steam 修复或重新下载。程序尚未签名。此版本已通过本机扫描和模拟更新测试，尚未用真实在线补丁完成端到端验证。
 
@@ -25,6 +25,18 @@
 助手内置常用地图的中英文名称，鼠标悬停可查看另一种语言。扫描时从 Steam 本机的 `appcache/appinfo.vdf` 读取 ARK 产品目录，无需登录。授权并确认更新后，助手还会利用 Steam 产品信息补充新 DLC 的名称。若 Steam 未同步或没有提供名称，先显示编号。没有中文译名时使用 Steam 原名。点击「重新检测」可读取已刷新的 Steam 缓存。
 
 ![未安装的独立内容库，演示数据](docs/catalog.png)
+
+## 模组空间统计
+
+退出 ARK，在 **游戏与 DLC** 下方点击 **模组空间统计 → 开始检测**。无需登录 Steam。检测只读取本机数据，不会安装、删除或修复模组。
+
+![模组空间统计，演示数据](docs/mod-health-zh.png)
+
+- **空间不足** 时，先比较系统盘和游戏盘的可用空间，再看临时文件、补丁缓存和 Steam 暂存。助手会记录最近一次成功更新前后的游戏盘余量，其他程序同时写盘也会影响差值。
+- **模组装不上** 时，检查目录和索引是否对应。大小不符可能与未完成的更新有关。请先备份，避免直接删除模组、索引或恢复缓存。
+- **下载缓慢** 时，查看 CurseForge 连接失败、超时和空间警告。统计范围是最近最多 8 份日志各自末尾的 256 KiB。一次请求可能产生多条记录，历史记录也不一定对应当前故障。
+
+点击 [遇到问题？](docs/mod-help-zh.png) 查看排查建议。**导出诊断报告** 会在本地保存 JSON，包含助手版本、时间和汇总统计。助手不会自动上传报告。分享前请检查内容。
 
 ## 存档备份与实时终端
 
@@ -48,7 +60,7 @@
 在下载目录中可用 PowerShell 计算压缩包的 SHA-256，与发布页的 `SHA256SUMS.txt` 对照。
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.6.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.6.1-win-x64.zip -Algorithm SHA256
 ```
 
 ## 什么时候适用

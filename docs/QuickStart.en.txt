@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · v0.6.0
+ARK Update Assistant · Windows x64 · v0.6.1
 https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
@@ -9,6 +9,10 @@ The default follows the Windows display language at startup. Chinese locales use
 Read the safety notice. Scroll to the bottom to enable “I understand” and “Don’t show again”. Switching languages resets reading progress. Reopen Safety notice in the footer to change the startup preference.
 
 Try demo → Preview QR screen → Simulate approval shows the workflow without signing in or changing game files.
+
+Mod downloads
+Close ARK and find Mod storage below Game and DLC. Select Check mods to inspect free space, folders, index entries, partial downloads, patch caches and recent logs. Select Having trouble? for possible causes and troubleshooting steps. The check does not change mods or delete files.
+Export report saves a local JSON file with only the assistant version, timestamps and summary statistics. Review it before sharing. The last successful update's free space readings are saved in last-update-space-v1.json under the current user's app settings. Other disk activity affects the difference.
 
 Before updating
 1. Close ARK. Select Back up saves and Back up now to create a verified copy at any time. Choose a local folder outside the game directory. Each copy is separate and skips caches, logs and crash reports.

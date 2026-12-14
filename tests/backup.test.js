@@ -142,6 +142,9 @@ test('Sign-in alone cannot start an update. Standalone, cancel, failure, skip an
   await until(()=>!s.busy);
   assert.equal(s.phase,'finished',s.message);
   assert.equal(remote.mock.callCount(),2);
+  assert(s.updateSpace.before > 0 && s.updateSpace.after > 0);
+  assert.deepEqual(profile(dir).updateSpace(g.target), s.updateSpace);
+  assert.equal(profile(dir).updateSpace(g.build), null);
   assert.deepEqual(s.trace.map(e=>e.phase),['download','old','patch','verify']);
   assert(s.trace.every(e=>e.file==='fixture.ucas'));
 });

@@ -9,7 +9,7 @@ async function test() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ark-portable-'));
   const exe = path.join(dir, 'ARK-Update-Assistant.exe');
   fs.copyFileSync(path.resolve(process.argv.includes('--versioned')
-    ? 'dist/ARK-Update-Assistant-v' + require('../package.json').version + '.exe'
+    ? 'dist/v' + require('../package.json').version + '/ARK-Update-Assistant.exe'
     : 'dist/ARK-Update-Assistant.exe'), exe);
   const child = spawn(exe, ['--no-browser'], {
     cwd: dir,
@@ -54,7 +54,7 @@ async function test() {
     const feed = await (await fetch(origin + '/progress', { headers })).json();
     assert.deepEqual(feed.trace, []);
     assert(!('backup' in feed || 'qr' in feed));
-    for (const body of ['backup', 'confirm-update','confirm-skip']) {
+    for (const body of ['backup', 'confirm-update','confirm-skip','mod-check']) {
       assert.equal((await fetch(origin + '/action', {method:'POST',headers,body})).status,409);
     }
     assert.equal(data.network.mode, 'system');
@@ -69,6 +69,18 @@ async function test() {
     assert.equal(data.version, require('../package.json').version);
     const ack = await fetch(origin + '/action', { method: 'POST', headers, body: 'notice-once' });
     assert.equal((await ack.json()).noticeRequired, false);
+    if (data.install) {
+      const start = await fetch(origin + '/action', {method:'POST', headers, body:'mod-check'});
+      assert.equal(start.status,200);
+      let state = await start.json();
+      while (state.checkingMods) {
+        await new Promise(r => setTimeout(r,100));
+        state = await (await fetch(origin+'/status',{headers})).json();
+      }
+      assert(state.modHealth?.game?.capacity && !state.modError);
+      assert.equal(state.phase, data.phase);
+      console.log('Portable mod diagnostics:', state.modHealth.mods?.count, 'folders');
+    }
     const saved = await fetch(origin + '/network', {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },

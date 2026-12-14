@@ -9,6 +9,7 @@ const { check } = L;
 const { version, diagnostic } = require('./diagnostics');
 const network = require('./network');
 const backups = require('./backup');
+const health = require('./mod-health');
 const { products, localCatalog, enrichCatalog } = require('./catalog');
 const { windowsLanguage, resolveLanguage } = require('./language');
 function create(profile = require('./profile').profile(), locale = windowsLanguage()) {
@@ -48,7 +49,28 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     log('网络设置已保存 · ' + s.network.label);
   }
   refreshRoute();
-  let g, plan, ctx;
+  let g, plan, ctx, inspection;
+  async function inspectMods() {
+    const job = Symbol();
+    inspection = job;
+    s.checkingMods = true;
+    s.modError = false;
+    try {
+      const result = await health.inspect(g);
+      if (inspection !== job) return;
+      s.modHealth = { ...result, at: Date.now() };
+      if (result.game) s.install.free = result.game.free;
+    } catch {
+      if (inspection === job) s.modError = true;
+    } finally {
+      if (inspection === job) s.checkingMods = false;
+    }
+  }
+  function clearInspection() {
+    inspection = null;
+    s.modHealth = null;
+    s.checkingMods = s.modError = false;
+  }
   async function saveGame(pickOnly) {
     const b = s.backup;
     const wasBusy = s.busy;
@@ -117,6 +139,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
   }
   function scan() {
     reset();
+    clearInspection();
+    s.updateSpace = null;
     refreshRoute();
     s.saved = profile.saved();
     s.install = null;
@@ -128,6 +152,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.steam = L.client();
     g = L.locate();
     if (!g) return phase('missing', '没有找到 Steam 版 ARK，请检查库目录或在 Steam 中完成安装。');
+    s.updateSpace = profile.updateSpace(g.build);
     s.catalog = localCatalog(g);
     s.install = {
       build: g.build,
@@ -264,6 +289,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       await gate();
       E.checkIdle(g);
       const free = fs.statfsSync(g.root);
+      const before = free.bavail * free.bsize;
       if (free.bavail * free.bsize + E.cacheSize(g, jobs) < totals.reserve)
         throw Error('游戏盘剩余空间不足，请释放空间后重新检测。');
       phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
@@ -319,6 +345,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       } catch {
         log('安装已完成，部分临时缓存保留在游戏库。');
       }
+      const after = health.disk(g.root)?.free;
+      if (after != null) {
+        s.install.free = after;
+        s.updateSpace = { before, after, at: Date.now() };
+        try { profile.saveUpdateSpace(g.target, s.updateSpace); } catch { /* Session-only result. */ }
+      }
     } finally {
       s.paused = false;
       s.qr = null;
@@ -344,6 +376,11 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
   }
   function action(key) {
+    if (key === 'mod-check') {
+      check(g && s.install && !s.noticeRequired && !s.busy && !s.checkingMods, 'Diagnostics unavailable');
+      void inspectMods();
+      return;
+    }
     const saving = ['choosing', 'copying'].includes(s.backup.status);
     if (key === 'backup' || key === 'choose-folder') {
       check(g && !s.noticeRequired && !saving && (!s.busy || (s.phase === 'review' && ctx?.confirm)), 'Backup unavailable');
@@ -406,6 +443,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       plan
     ) {
       check(!s.noticeRequired, '请先阅读安全声明');
+      clearInspection();
       void task(() =>
         update(
           key === 'start-remember' || key === 'start-pw-save',

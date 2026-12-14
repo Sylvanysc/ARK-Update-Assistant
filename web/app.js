@@ -625,6 +625,118 @@ function paint(s) {
       : '检测到补丁清单后，自动估算临时空间。',
   );
   paintCatalog(s, items);
+  paintMods(s);
+}
+const modPairs = [
+  ['空间不足', '模组安装时可能同时保留下载包、解压文件和原版本。先看游戏盘与系统盘的可用空间，再检查同盘备份和补丁缓存。没有已确认的固定空间门槛。'],
+  ['下载很慢或停住', '连接 CurseForge 超时或节点拥堵，可能拖慢下载。助手的 Steam 代理不影响游戏内模组。先重试一个小模组，再核对连接和超时记录。'],
+  ['小模组也装不上', '外观动态下载缓存或中断的安装可能占用空间。退出游戏再检测，对比模组目录和索引。文件大小不同也可能只是正在更新。'],
+  ['先保护存档', '请勿直接删除模组目录、索引或恢复缓存。如需反馈，可导出仅含版本、时间和统计数据的报告，自行检查后分享。'],
+];
+$('modHelp').onclick = () => {
+  modal('modHelp', '模组下载常见问题');
+  for (const [title, body] of modPairs) {
+    const item = element('div', '', 'modTip');
+    item.append(element('strong', title), element('p', body));
+    $('content').append(item);
+  }
+  button('知道了', close);
+};
+$('modCheck').onclick = () => {
+  $('modCheck').disabled = true;
+  send('mod-check');
+};
+$('modExport').onclick = () => {
+  if (!actual?.modHealth || sim || actual.checkingMods || actual.modError) return;
+  // Never serialize the controller, local paths, mod names, or raw log lines.
+  const h = actual.modHealth;
+  const fields = (object, keys) => object ? Object.fromEntries(keys.split(' ').map(key => [
+    key, Number.isSafeInteger(object[key]) || typeof object[key] === 'boolean' ? object[key] : null,
+  ])) : null;
+  const report = {
+    version: actual.version, checked: new Date(h.at).toISOString(), units: 'bytes',
+    system: fields(h.system, 'capacity free'), game: fields(h.game, 'capacity free'),
+    mods: fields(h.mods, 'count bytes partialFiles partialBytes'),
+    library: fields(h.library, 'records missing changed extra unknown pending outdated'),
+    recentLogLines: fields(h.logs, 'sampled unreachable timeout space partial'),
+    patchCache: fields(h.patch, 'files bytes'), steam: fields(h, 'stagingBytes'),
+    updateFreeSpace: fields(actual.updateSpace, 'before after at'),
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type: 'application/json'}));
+  const link = document.createElement('a');
+  link.download = 'ARK-mod-check-' + report.checked.slice(0,10) + '.json';
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+};
+let modSignature;
+function paintMods(s) {
+  const h = s.modHealth, last = s.updateSpace;
+  $('modCheck').disabled = !!(sim || !s.install || s.busy || s.checkingMods || s.noticeRequired);
+  $('modExport').disabled = !!(sim || !h || s.modError || s.checkingMods || s.busy || s.noticeRequired);
+  const signature = JSON.stringify([language, !!sim, h, last, s.checkingMods, s.modError, !!s.install, s.busy]);
+  if (signature === modSignature) return;
+  modSignature = signature;
+  text('modCheck', s.checkingMods ? '检测中…' : h ? '重新检测模组' : '开始检测');
+  const out = $('modReadout');
+  out.replaceChildren();
+  const stamp = at => new Date(at).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN', {hour12:false});
+  text('modStatus', sim ? '演示数据' : s.checkingMods ? '正在检查目录、索引和近期日志…'
+    : s.modError ? '检测未完成，请重试。' : !s.install ? '等待检测本机安装'
+    : h ? tr('检测时间') + ' ' + stamp(h.at)
+    : s.busy ? '任务结束后可检测模组。' : '建议退出游戏后检测。报告只包含版本、时间和统计数据。');
+  const size = n => n == null ? '—' : n === 0 ? '0 B' : n < 1024 ? n + ' B'
+    : n < 2 ** 20 ? (n/1024).toFixed(1)+' KiB' : bytes(n);
+  const row = (parent, label, value, warn) => {
+    const div = element('div', '', 'modRow');
+    div.append(element('span', label), element('b', String(value ?? '—'), warn ? 'modWarn' : ''));
+    parent.append(div);
+  };
+  if (h && !s.modError) {
+    const grid = element('div', '', 'modGrid');
+    out.append(grid);
+    const group = title => {
+      const section = element('div', '', 'modGroup');
+      section.append(element('strong', title));
+      grid.append(section);
+      return section;
+    };
+    const m = h.mods, l = h.library, stats = h.logs;
+    const volume = group('磁盘可用空间');
+    for (const [key,label] of [['game','游戏盘'],['system','系统盘']]) {
+      const d = h[key];
+      row(volume, label, d ? size(d.free) + ' · ' + (100*d.free/d.capacity).toFixed(1)+'%' : '—');
+    }
+    row(volume,'补丁缓存', size(h.patch?.bytes));
+    row(volume,'Steam 暂存',size(h.stagingBytes));
+    const mods = group('模组文件');
+    row(mods,'目录数 / 占用', m ? m.count + ' / ' + size(m.bytes) : '—');
+    row(mods,'临时文件 / 占用', m ? m.partialFiles + ' / ' + size(m.partialBytes) : '—', m?.partialFiles);
+    row(mods,'未完成下载',l?.pending,l?.pending);
+    row(mods,'待更新模组',l?.outdated);
+    const idx = group('索引对照');
+    row(idx, '索引记录', l?.records);
+    row(idx, '缺少目录 / 未登记', l ? l.missing + ' / ' + l.extra : '—', l?.missing || l?.extra);
+    row(idx, '大小不符',l?.changed,l?.changed);
+    row(idx, '无法核对',l?.unknown,l?.unknown);
+    const log = group('CurseForge 日志');
+    const read = stats?.sampled > 0;
+    row(log,'已读日志',stats?.sampled);
+    for (const [key,label] of [['unreachable','连接失败'],['timeout','请求超时'],['space','空间不足记录']])
+      row(log,label,read ? stats[key] : null, stats?.[key]);
+    out.append(element('p', '日志仅统计最近 8 份文件末尾的警告和错误行，可能包含历史记录。破折号表示没有可用数据。', 'modNote'));
+    if (stats?.partial || !l || !m || !stats || !h.patch || h.stagingBytes == null || !h.game || !h.system)
+      out.append(element('p','部分数据不可用，请检查目录、索引格式和读取权限。','modWarn'));
+  }
+  const info = element('div', '', 'modChange');
+  info.append(element('strong','上次更新前后'));
+  if (last) {
+    const delta = last.after - last.before;
+    info.append(element('b',size(last.before)+' → '+size(last.after)+'  ('+(delta > 0 ? '+' : delta < 0 ? '−' : '')+size(Math.abs(delta))+')'));
+    if (last.at) info.append(element('span',stamp(last.at)));
+    info.append(element('span','游戏盘可用空间变化，包含同期其他磁盘活动。'));
+  } else info.append(element('span','助手首次完成更新后显示本次游戏版本的空间记录。'));
+  out.append(info);
 }
 function paintCatalog(s, items) {
   const p = s.phase;
@@ -705,6 +817,15 @@ function demo() {
     counts: { download: [1.2, 0.2, 0.03, 0.27][i] * GiB },
   }));
   sim = {
+    modHealth: {
+      mods: { count: 16, bytes: 807403520, partialFiles: 0, partialBytes: 0 },
+      library: { records: 16, missing: 0, changed: 0, extra: 0, unknown: 0, pending: 0, outdated: 1 },
+      logs: { sampled: 8, unreachable: 2, timeout: 0, space: 0 },
+      game: { capacity: 512 * GiB, free: 26 * GiB },
+      system: { capacity: 256 * GiB, free: 60 * GiB },
+      patch: { files: 0, bytes: 0 }, stagingBytes: 0,
+    },
+    updateSpace: { before: 28 * GiB, after: 26 * GiB },
     phase: 'ready',
     trace: [],
     message: '已生成本机更新计划，请退出 Steam 和游戏，再授权下载。',

@@ -4,6 +4,7 @@ const { chromium } = require('playwright-core'),
   { create } = require('../src/controller');
 const fs = require('fs'),
   assert = require('assert/strict');
+const shot = file => (process.argv.includes('--local') ? 'dist/' : 'docs/') + file;
 // Capture the actual dialog with alpha at the rounded corners, on either GitHub theme.
 async function captureDialog(dialog, path) {
   await dialog.evaluate(() => {
@@ -79,7 +80,7 @@ async function captureDialog(dialog, path) {
       reading = page.locator('#reading'),
       hide = page.locator('#dismiss');
     await notice.waitFor();
-    await captureDialog(notice, 'docs/notice.png');
+    await captureDialog(notice, shot('notice.png'));
     const understood = page.locator('#understood');
     assert(await understood.isDisabled());
     assert(await hide.isDisabled());
@@ -89,7 +90,7 @@ async function captureDialog(dialog, path) {
     }
     assert.equal(await page.locator('#readHint').textContent(), '你确定你看完了？');
     assert((await notice.isVisible()) && c.state.noticeRequired && !db.dismissed());
-    await captureDialog(notice, 'docs/notice-locked.png');
+    await captureDialog(notice, shot('notice-locked.png'));
     await page.keyboard.press('Escape');
     assert(await notice.isVisible());
     await reading.hover();
@@ -100,7 +101,7 @@ async function captureDialog(dialog, path) {
     await page.mouse.wheel(0, 3200);
     await page.waitForFunction(() => !document.querySelector('#dismiss').disabled);
     assert(await understood.isEnabled());
-    await captureDialog(notice, 'docs/notice-read.png');
+    await captureDialog(notice, shot('notice-read.png'));
     await hide.click();
     await notice.waitFor({ state: 'hidden' });
     assert(db.dismissed());
@@ -109,6 +110,25 @@ async function captureDialog(dialog, path) {
     await notice.waitFor({ state: 'hidden' });
     assert(!db.dismissed());
     const settings = page.locator('#network');
+    if (c.state.install) {
+      await page.locator('#modCheck').click();
+      await page.waitForSelector('#modExport:enabled', {timeout:30000});
+      assert(c.state.modHealth);
+      c.state.modHealth.logs = { ...c.state.modHealth.logs, private: 'private-log-fixture' };
+      c.state.modHealth.path = 'private-path-fixture';
+      await page.reload();
+      await page.waitForSelector('#modExport:enabled');
+      const savedReport = page.waitForEvent('download');
+      await page.locator('#modExport').click();
+      const savedFile = await savedReport;
+      const data = fs.readFileSync(await savedFile.path(), 'utf8');
+      assert.doesNotMatch(data,/private-|[A-Z]:\\\\|https?:|qr|token|profile|account|steamid|folder|username/i);
+      const report = JSON.parse(data);
+      assert.equal(report.version, c.state.version);
+      assert.deepEqual(report.mods,c.state.modHealth.mods);
+      assert.equal(report.game.free,c.state.modHealth.game.free);
+      await savedFile.delete();
+    }
     await settings.click();
     assert.equal(await page.getByText('跟随系统', { exact: true }).getAttribute('aria-pressed'), 'true');
     await page.getByText('手动指定', { exact: true }).click();
@@ -121,7 +141,7 @@ async function captureDialog(dialog, path) {
     await page.locator('#modal').waitFor({ state: 'hidden' });
     assert.equal(db.network().mode, 'manual');
     await settings.click();
-    await captureDialog(page.locator('#modal'), 'docs/network.png');
+    await captureDialog(page.locator('#modal'), shot('network.png'));
     for (const [label, mode] of [
       ['直连', 'direct'],
       ['跟随系统', 'system'],
@@ -140,7 +160,14 @@ async function captureDialog(dialog, path) {
     page.on('request', track);
     await page.locator('#demo').click();
     assert.equal(await page.locator('#title').innerText(), '有可用更新');
-    await page.screenshot({ path: 'docs/update-ready.png', fullPage: true });
+    assert(await page.locator('#modExport').isDisabled());
+    assert(await page.locator('#modCheck').isDisabled());
+    await page.locator('.modPanel').screenshot({path:shot('mod-health-zh.png')});
+    await page.locator('#modHelp').click();
+    assert.equal(await page.locator('.modTip').count(),4);
+    await captureDialog(page.locator('#modal'), shot('mod-help-zh.png'));
+    await page.getByText('知道了',{exact:true}).click();
+    await page.screenshot({ path: shot('update-ready.png'), fullPage: true });
     await page.locator('#main').click();
     assert(await page.locator('#content .cta').isDisabled());
     await page.getByText('账号密码', { exact: true }).click();
@@ -159,7 +186,7 @@ async function captureDialog(dialog, path) {
       await page.locator('.scanWhy').evaluate((el) => getComputedStyle(el).color),
       'rgb(173, 40, 36)',
     );
-    await captureDialog(page.locator('#modal'), 'docs/qr-preview.png');
+    await captureDialog(page.locator('#modal'), shot('qr-preview.png'));
     await page.getByText('取消登录', { exact: true }).click();
     await page.locator('#previewQr').click();
     await page.setViewportSize({ width: 390, height: 840 });
@@ -170,7 +197,7 @@ async function captureDialog(dialog, path) {
     assert(await page.locator('#confirmUpdate').isDisabled());
     await page.locator('#saveNow').click();
     assert(await page.locator('#confirmUpdate').isEnabled());
-    await captureDialog(page.locator('#modal'), 'docs/backup.png');
+    await captureDialog(page.locator('#modal'), shot('backup.png'));
     await page.locator('#confirmUpdate').click();
     const demoTab = page.waitForEvent('popup');
     await page.locator('#terminal').click();
@@ -179,12 +206,12 @@ async function captureDialog(dialog, path) {
     await demoConsole.waitForSelector('#stream .entry:nth-child(7)', { timeout: 8500 });
     assert.match(await demoConsole.locator('#file').innerText(), /pakchunk/);
     await demoConsole.locator('#follow').click();
-    await demoConsole.screenshot({ path: 'docs/terminal.png' });
+    await demoConsole.screenshot({ path: shot('terminal.png') });
     await demoConsole.close();
     await page.getByText('暂停演示').click();
     await page.waitForSelector('#banner:visible');
     assert.equal(await page.locator('#depots tr').count(), 4);
-    await page.screenshot({ path: 'docs/preview.png', fullPage: true });
+    await page.screenshot({ path: shot('preview.png'), fullPage: true });
     await page.locator('#logs').click();
     await page.locator('#close').click();
     await page.locator('#help').click();
@@ -217,7 +244,7 @@ async function captureDialog(dialog, path) {
     await page.locator('#remember').check();
     assert(await page.locator('#content .cta').isDisabled());
     await page.getByText('账号密码', { exact: true }).click();
-    await captureDialog(page.locator('#modal'), 'docs/account-login.png');
+    await captureDialog(page.locator('#modal'), shot('account-login.png'));
     await page.locator('#close').click();
     db.save('ui-test-fixture');
     c.state.saved = true;
@@ -250,7 +277,7 @@ async function captureDialog(dialog, path) {
     );
     assert(issue.searchParams.get('body').includes('HTTP 304'));
     assert(!issue.href.includes('private-test-data') && !issue.href.includes(url.split('#')[1]));
-    await captureDialog(page.locator('#modal'), 'docs/feedback.png');
+    await captureDialog(page.locator('#modal'), shot('feedback.png'));
     await page.locator('#close').click();
     await page.locator('#feedback').click();
     await page.locator('.issueLink').waitFor();
@@ -290,12 +317,20 @@ async function captureDialog(dialog, path) {
     await page.locator('#demo').click();
     await english();
     assert.equal(await page.locator('#title').innerText(), 'Update available');
+    await page.setViewportSize({width:1360,height:990});
+    await page.locator('.modPanel').screenshot({path:shot('mod-health-en.png')});
+    await page.locator('#modHelp').click();
+    await english('#modal');
+    await captureDialog(page.locator('#modal'), shot('mod-help-en.png'));
+    await page.setViewportSize({width:360,height:720});
+    assert(await page.locator('#content').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.locator('#close').click();
     for (const width of [360, 390, 640, 768, 1024, 1360]) {
       await page.setViewportSize({ width, height: 960 });
       assert(await page.evaluate(() => document.body.scrollWidth <= innerWidth), 'Overflow at ' + width);
       if (width === 390) await page.screenshot({ path: 'dist/mobile-en.png', fullPage: true });
     }
-    await page.screenshot({ path: 'docs/preview-en.png', fullPage: true });
+    await page.screenshot({ path: shot('preview-en.png'), fullPage: true });
     const changeList = async (mode) => page.locator('[data-list=' + mode + ']').click();
     const count = () => page.locator('#depots tr').count();
     await changeList('pending');
@@ -311,7 +346,7 @@ async function captureDialog(dialog, path) {
     await page.locator('#language').selectOption('zh');
     await page.waitForSelector('html[lang="zh-CN"]');
     assert.match(await page.locator('#depots').innerText(), /仙境/);
-    await page.locator('.card.list').screenshot({ path: 'docs/catalog.png' });
+    await page.locator('.card.list').screenshot({ path: shot('catalog.png') });
     await changeList('extra');
     assert.equal(await count(), 10);
     assert.match(await page.locator('#depots').innerText(), /无独立内容库/);
