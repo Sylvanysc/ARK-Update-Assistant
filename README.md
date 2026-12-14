@@ -85,8 +85,8 @@ Get-FileHash .\ARK-Update-Assistant-v0.7.2-win-x64.zip -Algorithm SHA256
 
 - **Steam 授权**　助手界面运行在本机 `127.0.0.1`，不会提取 Steam 客户端令牌。登录和下载需要连接 Steam。账号密码和验证码不保存。若手机显示的设备或地点不符，请取消登录。
 - **记住登录**　默认不保存授权。勾选后，助手用 Windows 当前用户的 DPAPI 加密保存刷新令牌。仅建议在个人电脑使用。「忘记登录」删除本机副本，服务器会话可能仍有效。
-- **成功上报**　默认开启，可在主页或确认更新前关闭。通过校验并提交安装记录后，助手向 Cloudflare 发送随机编号去重，不含账号、版本、路径或日志。服务商可能看到 IP。关闭后清空待发队列，仍从 GitHub 读取公开汇总。统计故障不影响更新。
-- **计数口径**　首页数字包含[历史基数](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/history.json) 127（统计启用前 182 次 ZIP 下载按假设的 70% 折算），之后只增加[成功上报次数](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/success.json)。GitHub 每小时同步，可能延迟。该数字不能用于计算独立人数或成功率。[统计细节](docs/success-metrics-plan.zh.md)
+- **累计下载次数**　助手只从 GitHub 读取公开的安装包下载量，不上报更新结果，也不发送设备标识。GitHub 可能看到来源 IP。统计包括所有公开版本的 Windows x64 ZIP 安装包和预览版。重复下载也可能计入，无法据此判断独立用户数或更新成功次数。[查看 GitHub 公开汇总](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/downloads.json)。数据定时刷新，离线时显示上次结果，统计不可用也可更新。
+- **同版本换包**　如果首页仍显示「累计成功更新」，请等当前任务完成，退出旧程序后重新下载上方的 v0.7.2，解压到新文件夹运行。新包首页显示「累计下载次数」。旧程序不会自动替换，仍使用旧包时可取消勾选「自动上报更新成功」。
 
 ## 咨询与反馈
 

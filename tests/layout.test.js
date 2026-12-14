@@ -152,8 +152,9 @@ test('offline controller rejects forged old metadata then commits a real mixed t
     getRawManifest:async(owner,id,target)=>({manifest:Buffer.from(JSON.stringify(
       forged && target==='1'?{...manifests[1],files:[file('rogue','1')]}:manifests[target]))}),
   }));
-  const profile=require('../src/profile').profile(base), received=[];
-  const counter=require('../src/metrics').counter(profile,async data=>received.push(data),async()=>({total:0,updated:1797231496}));
+  const profile=require('../src/profile').profile(base);
+  let calls=0;
+  const counter=require('../src/metrics').counter(profile,async()=>{calls++;throw Error('unexpected request')});
   const c=require('../src/controller').create(profile,'zh-CN',counter);
   const until=async fn=>{
     for(let i=0;i<1500;i++){if(fn()) return; await new Promise(r=>setTimeout(r,10));}
@@ -168,7 +169,7 @@ test('offline controller rejects forged old metadata then commits a real mixed t
     c.action('confirm-skip');await until(()=>!c.state.busy);
     assert.deepEqual(settings(),original,'patch attempt must not rewrite user settings');
     if(attempt===1){
-      assert.equal(received.length,0);
+      assert.equal(calls,0);
       assert.equal(c.state.phase,'error');
       assert.match(c.state.message,/在线目标清单/);
       assert.equal(fs.readFileSync(g.file,'utf8'),text);
@@ -178,8 +179,7 @@ test('offline controller rejects forged old metadata then commits a real mixed t
     }
   }
   assert.equal(c.state.phase,'finished',c.state.message);
-  await until(()=>received.length===1);
-  assert.deepEqual(Object.keys(received[0]),['id']);
+  assert.equal(calls,0,'no request upon commit');
   assert.equal(L.parse(fs.readFileSync(g.file,'utf8')).build,'11');
   assert.equal(fs.readFileSync(p('a'),'utf8'),'4');
   assert.equal(fs.readFileSync(p('d'),'utf8'),'2');

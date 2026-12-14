@@ -43,7 +43,7 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
   const network = dir && path.join(dir, 'network-v1.json');
   const language = dir && path.join(dir, 'language-v1.txt');
   const backupFolder = dir && path.join(dir, 'backup-folder-v1.txt');
-  const metrics = dir && path.join(dir,'success-counter.json');
+  const downloads = dir && path.join(dir,'download-count-v1.json');
   const space = dir && path.join(dir, 'last-update-space-v1.json');
   function store(file, buf) {
     check(dir, '无法定位本地用户目录');
@@ -59,12 +59,12 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
     }
   }
   return {
-    counterData() {
-      if (!metrics || !fs.existsSync(metrics)) return {enabled:true,queue:[]};
-      check(plain(metrics).size <= 65536,'Invalid counter settings');
-      return JSON.parse(fs.readFileSync(metrics,'utf8'));
+    downloadData() {
+      if (!downloads || !fs.existsSync(downloads)) return null;
+      check(plain(downloads).size <= 512,'Invalid download snapshot');
+      return JSON.parse(fs.readFileSync(downloads,'utf8'));
     },
-    saveCounter(data) { store(metrics,JSON.stringify(data)); },
+    saveDownloads(data) { store(downloads,JSON.stringify(data)); },
     updateSpace(build) {
       try {
         if (!space || plain(space).size > 1024) return null;

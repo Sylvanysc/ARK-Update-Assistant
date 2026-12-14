@@ -17,7 +17,7 @@ const { windowsLanguage, resolveLanguage } = require('./language');
 function create(profile = require('./profile').profile(), locale = windowsLanguage(), metrics = null) {
   const mode = profile.language();
   const s = {
-    metrics: metrics?.state ?? {enabled:true,total:null,status:'cached'},
+    metrics: metrics?.state ?? {total:null,status:'cached'},
     demoCatalog: products,
     backup: { folder: profile.backupFolder(), status: 'idle' },
     trace: [],
@@ -55,23 +55,13 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
   refreshRoute();
   let g, plan, ctx, inspection, selected, preview;
   const api = { state: s, action, configure, syncMetrics };
-  let nextRead=0, nextSend=0, attempts=0;
+  let nextRead=0;
   function syncMetrics() {
-    if(!metrics || s.busy || s.noticeRequired) return;
-    const now=Date.now();
-    if(now>=nextRead) {
-      nextRead=now+15*60000;
-      void metrics.refresh().then(()=>{
-        if(s.metrics.status==='offline')nextRead=Date.now()+60000;
-      });
-    }
-    if(now>=nextSend) {
-      nextSend=now+60000;
-      void metrics.flush().then(ok=>{
-        attempts=ok?0:Math.min(6,attempts+1);
-        nextSend=Date.now()+(ok?60000:15000*(2**(attempts-1)))+Math.random()*5000;
-      });
-    }
+    if(!metrics || s.busy || s.noticeRequired || Date.now()<nextRead) return;
+    nextRead=Date.now()+60*60000;
+    void metrics.refresh().then(()=>{
+      if(s.metrics.status==='offline') nextRead=Date.now()+5*60000;
+    });
   }
   async function manageCache(clean) {
     s.busy = true;
@@ -423,8 +413,6 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       finalGuard = await layout.install(tx,g,E.digest,verifyStep,E.checkIdle);
       phase('commit', '校验通过，正在提交安装记录。请保持程序运行。');
       E.commit(g, jobs, record, { check() { guard.check(); finalGuard?.check(); } });
-      // Only committed transactions count. No network or counter failure can undo the commit.
-      try { metrics?.committed(); nextSend=0; } catch { /* best effort */ }
       await finalGuard?.close();
       finalGuard = null;
       await guard.close();
@@ -487,16 +475,9 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       phase('error', reason + (wasWrite ? ' 请勿启动游戏。重新检测并恢复，或使用 Steam 修复。' : ''));
     } finally {
       s.busy = false;
-      if(s.phase==='finished' && metrics) syncMetrics();
     }
   }
   function action(key) {
-    if(key==='count-on' || key==='count-off') {
-      check(!s.noticeRequired && (!s.busy || s.phase==='review'),'Counter settings unavailable');
-      metrics?.enable(key==='count-on');
-      s.metrics.enabled=key==='count-on';
-      return;
-    }
     if (key === 'mod-check') {
       check(g && s.install && !s.noticeRequired && !s.busy && !s.checkingMods, 'Diagnostics unavailable');
       void inspectMods();

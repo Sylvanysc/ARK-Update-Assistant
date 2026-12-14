@@ -1,105 +1,60 @@
 'use strict';
-const https = require('node:https');
-const {randomUUID} = require('node:crypto');
-const network = require('./network');
-const summaryURL='https://raw.githubusercontent.com/Sylvanysc/ARK-Update-Assistant/stats/success.json';
-const endpoint='https://ark-success.sylvanysc-ark.workers.dev/v1/success';
-const week=7*86400000;
-
+// Read only one public snapshot. No event queue, client ID or GitHub credentials.
+const https=require('node:https');
+const network=require('./network');
+const url='https://raw.githubusercontent.com/Sylvanysc/ARK-Update-Assistant/stats/downloads.json';
 function validate(row) {
   if (!row || Object.keys(row).sort().join(',')!=='total,updated' ||
-    !Number.isSafeInteger(row.total) || row.total<0 || !Number.isSafeInteger(row.updated) ||
-    row.updated<1700000000 || row.updated>Date.now()/1000+300) throw Error('Invalid summary');
+      !Number.isSafeInteger(row.total) || row.total<0 || !Number.isSafeInteger(row.updated) ||
+      row.updated<1700000000 || row.updated>Date.now()/1000+300) throw Error('Invalid download count');
   return {total:row.total,updated:row.updated};
 }
-async function request(profile,event) {
+function summarize(data) {
+  const tags=new Set();
+  if(!Array.isArray(data?.rows)||!data.rows.length || typeof data.at!=='string') throw Error('Empty release list');
+  let total=0;
+  for(const r of data.rows){
+    if(typeof r?.tag!=='string'||!/^v[0-9][0-9a-zA-Z._-]*$/.test(r.tag)||tags.has(r.tag)||
+       !Number.isSafeInteger(r.zip)||r.zip<0||!Number.isFinite(Date.parse(r.time)))throw Error('Invalid release');
+    total+=r.zip;
+    tags.add(r.tag);
+  }
+  return validate({total,updated:Math.floor(Date.parse(data.at)/1000)});
+}
+async function request(profile) {
   const session=network.activate(network.resolveRoute(profile.network()),undefined,false);
-  const body=event ? JSON.stringify({id:event.id}) : null;
-  try {
+  try{
     return await new Promise((resolve,reject)=>{
-      const req=https.request(body?endpoint:summaryURL,{
-        agent:session.agent,method:body?'POST':'GET',
-        headers:body?{'Content-Type':'application/json','Content-Length':Buffer.byteLength(body)}:{},
-        signal:AbortSignal.timeout(body?15000:10000),
-      },res=>{
+      https.get(url,{agent:session.agent,signal:AbortSignal.timeout(10000)},res=>{
         res.on('error',reject);
-        if(res.statusCode!==(body?204:200)){res.resume();reject(Error('Counter unavailable'));return;}
+        if(res.statusCode!==200){res.resume();reject(Error('Downloads unavailable'));return;}
         let data='';
         res.setEncoding('utf8');
-        res.on('data',chunk=>{data+=chunk;if(data.length>512)res.destroy(Error('Invalid summary'));});
+        res.on('data',part=>{data+=part;if(data.length>262144)res.destroy(Error('Snapshot too large'));});
         res.on('end',()=>{
-          try {resolve(body?undefined:validate(JSON.parse(data)));} catch(e){reject(e);}
+          try{resolve(summarize(JSON.parse(data)))}catch(e){reject(e)}
         });
-      });
-      req.on('error',reject);
-      req.end(body);
+      }).on('error',reject);
     });
-  } finally {session.close();}
+  }finally{session.close()}
 }
-function counter(profile,send=event=>request(profile,event),read=()=>request(profile)) {
-  function load() {
-    try {
-      const row=profile.counterData();
-      const enabled=row.enabled===true;
-      const queue=enabled ? row.queue.filter(x=>
-        typeof x.id==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x.id)
-        && Number.isSafeInteger(x.created) && x.created<=Date.now() && Date.now()-x.created<week
-      ).slice(-128).map(({id,created})=>({id,created})) : [];
-      const cached=row.cached ? validate(row.cached) : null;
-      return {enabled,queue,cached};
-    } catch {return {enabled:false,queue:[],cached:null};}
-  }
-  let active,reading;
-  const initial=load();
-  const state={pending:initial.queue.length,enabled:initial.enabled,total:initial.cached?.total??null,status:'cached'};
-  async function processEvents() {
-    const batch=load().queue;
-    for(const {id} of batch) {
-      const data=load();
-      if(!data.enabled || !data.queue.some(x=>x.id===id)) continue;
-      await send({id});
-      const current=load();
-      current.queue=current.queue.filter(x=>x.id!==id);
-      profile.saveCounter(current);
-      state.pending=current.queue.length;
+function counter(profile,read=()=>request(profile)){
+  let cached,reading;
+  try{cached=validate(profile.downloadData())}catch{}
+  const state={total:cached?.total??null,status:'cached',updated:cached?.updated??null};
+  return {state,refresh(){
+    if(!reading){
+      state.status='loading';
+      reading=Promise.resolve().then(read).then(value=>{
+        const next=validate(value);
+        if(next.updated<state.updated)throw Error('Stale snapshot');
+        state.status='online';
+        if(next.total===state.total&&next.updated===state.updated)return;
+        Object.assign(state,next);
+        try{profile.saveDownloads(next)}catch{}
+      }).catch(()=>{state.status='offline'}).finally(()=>{reading=null});
     }
-  }
-  return {
-    state,enabled:()=>load().enabled,
-    enable(value) {
-      const row=load();
-      row.enabled=!!value;
-      if(!row.enabled)row.queue=[];
-      profile.saveCounter(row);
-      state.enabled=row.enabled;
-      state.pending=row.queue.length;
-    },
-    committed() {
-      const row=load();
-      if(!row.enabled)return;
-      row.queue.push({id:randomUUID(),created:Date.now()});
-      row.queue=row.queue.slice(-128);
-      profile.saveCounter(row);
-      state.pending=row.queue.length;
-    },
-    flush() {
-      if(!active) active=processEvents().then(()=>true,()=>false).finally(()=>{active=null;});
-      return active;
-    },
-    refresh() {
-      if(!reading) {
-        state.status='loading';
-        reading=Promise.resolve().then(read).then(value=>{
-          const row=load(), next=validate(value);
-          if(next.total < (row.cached?.total??0))throw Error('Stale count');
-          state.total=next.total;
-          state.status='online';
-          row.cached=next;
-          try{profile.saveCounter(row);}catch{}
-        }).catch(()=>{state.status='offline';}).finally(()=>{reading=null;});
-      }
-      return reading;
-    }
-  };
+    return reading;
+  }};
 }
-module.exports={counter,validate};
+module.exports={counter,summarize,validate};

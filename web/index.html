@@ -51,13 +51,12 @@
         <span id="auth"></span><button id="forget" hidden>忘记登录</button><span id="version"></span
         ><button id="network" aria-label="网络设置">网络设置</button><span id="disk"></span>
       </div>
-      <section class="successStats" id="successStats" aria-label="成功更新统计">
-        <div class="successFigure"><span class="successTick" aria-hidden="true">✓</span>
-          <span>累计成功更新</span><strong id="successTotal">—</strong>
-          <span class="syncNote" id="successSource"></span>
+      <section class="downloadStats" id="downloadStats" aria-label="下载统计">
+        <div class="downloadFigure"><span class="downloadTick" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8m-3-3 3 3 3-3M3 11v2h10v-2"/></svg></span>
+          <span>累计下载次数</span><strong id="downloadTotal">—</strong>
+          <span class="syncNote" id="downloadSource"></span>
         </div>
-        <div class="successOptions">
-          <label><input type="checkbox" id="shareCount" />自动上报更新成功</label>
+        <div class="downloadOptions">
           <button id="countInfo" aria-label="统计说明">统计说明</button>
         </div>
       </section>
@@ -192,7 +191,7 @@
         <p>
           助手将授权、偏好和补丁缓存保存在本机。助手不上传存档或活动记录。同步软件可能上传备份。请勿分享二维码、验证码、控制台链接或授权文件。
         </p>
-        <p>助手从 GitHub 读取成功上报次数。默认在更新成功后向 Cloudflare 计数服务发送一个随机编号用于去重，不发送账号、版本、路径或日志。服务商可能看到来源 IP。可在首页或确认更新前关闭上报。</p>
+        <p>助手只从 GitHub 读取公开的安装包下载量，不上报更新结果，也不发送设备标识。GitHub 可能看到请求的来源 IP。</p>
         <h3>02　记住登录</h3>
         <p>
           账号密码登录仅在本机助手控制台输入。助手会通过 Steam

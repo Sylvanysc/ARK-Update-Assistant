@@ -1,85 +1,77 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {DatabaseSync}=require('node:sqlite');
-const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
-test('only a random event ID is accepted, repeated sends and concurrent retries count once',async t=>{
-  const worker=(await import('../metrics/worker.mjs')).default;
-  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
-  db.exec(fs.readFileSync(path.resolve(__dirname,'../metrics/schema.sql'),'utf8'));
-  const env={DB:{prepare(sql){
-    const stmt=db.prepare(sql);let params=[];
-    return {bind(...args){params=args;return this;},async first(){return stmt.get(...params)},async run(){return stmt.run(...params)}};
-  }}};
-  const post=data=>worker.fetch(new Request('https://local.test/v1/success',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)}),env);
-  const read=async()=> (await worker.fetch(new Request('https://local.test/v1/summary'),env)).json();
-  const id=crypto.randomUUID();
-  assert.equal((await read()).total,0);
-  for(const data of [{id:'abcd'},{id,version:'1'},{id,steam:'x'}])assert(!(await post(data)).ok);
-  assert.equal((await read()).total,0);
-  await Promise.all(Array.from({length:8},()=>post({id})));
-  assert.equal((await read()).total,1);
-  assert((await post({id:crypto.randomUUID()})).ok);
-  assert.deepEqual(Object.keys(await read()).sort(),['total','updated']);
-  assert.equal((await read()).total,2);
-  assert(!JSON.stringify(db.prepare('SELECT * FROM events').all()).includes(id));
-  db.exec('UPDATE events SET created=1');
-  await worker.scheduled({},env);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM events').get().n,0);
-  assert.equal((await read()).total,2);
+const {counter,summarize,validate}=require('../src/metrics');
+const {snapshot}=require('../tools/downloads');
+const at='2025-05-10T00:00:00.000Z';
+const asset=(tag,n)=>({name:'ARK-Update-Assistant-'+tag+'-win-x64.zip',state:'uploaded',download_count:n});
+const release=(tag,n)=>({tag_name:tag,published_at:at,assets:[asset(tag,n)]});
+test('download total includes previews and later pages, excludes drafts, sources and non-package attachments',()=>{
+ const main=release('v0.9.2',20);
+ main.assets.push({state:'uploaded',name:'SHA256SUMS.txt',download_count:300},
+   {...asset('v0.9.2',400),state:'starter'},{state:'uploaded',name:'source.zip',download_count:500});
+ const s=snapshot([[main,{...release('v1',123),draft:true}],[release('v0.4.0-preview.1',10)]]);
+ assert.equal(s.rows.length,2);
+ assert.equal(summarize(s).total,30);
+ assert.equal(summarize(snapshot([[release('v2',0)]])).total,0);
+ assert.throws(()=>snapshot([[main],[main]]));
+ assert.throws(()=>snapshot([[release('v1',-1)]]));
+ assert.throws(()=>snapshot([[]]));
 });
-test('outbox survives restart, retries the same event without versions and honors opt out', async t=>{
-  const {counter}=require('../src/metrics');
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),'ark-counter-'));
-  t.after(()=>{if(path.dirname(root)===path.resolve(os.tmpdir())&&path.basename(root).startsWith('ark-counter-'))fs.rmSync(root,{recursive:true,force:true})});
-  const db=require('../src/profile').profile(root);
-  const requests=[];let offline=true;
-  const send=async payload=>{requests.push(payload);if(offline)throw Error('offline');};
-  const one=counter(db,send);
-  await one.flush();
-  assert.equal(requests.length,0);
-  one.committed();
-  await one.flush();
-  assert.equal(requests.length,1);
-  assert.deepEqual(Object.keys(requests[0]),['id']);
-  assert.match(requests[0].id,/^[a-f0-9-]{36}$/);
-  offline=false;
-  assert.equal(one.state.pending,1);
-  const next=counter(db,send);
-  assert.equal(next.state.pending,1);
-  await next.flush();
-  assert.equal(next.state.pending,0);
-  await next.flush();
-  assert.equal(requests.length,2);
-  assert.deepEqual(requests[0],requests[1]);
-  next.committed();next.enable(false);
-  assert.equal(next.state.pending,0);
-  const other=counter(db,send);
-  assert.equal(other.enabled(),false);
-  other.committed();
-  await other.flush();
-  assert.equal(requests.length,2);
-  other.enable(true);await other.flush();
-  assert.equal(requests.length,2);
+test('same-version ZIP replacement retains real downloads and counts each asset ID only once',()=>{
+ const old={tag:'v1',id:10,download_count:28};
+ const r=release('v1',28);
+ r.assets[0].id=10;
+ assert.equal(summarize(snapshot([[r]],[old])).total,28);
+ r.assets[0].id=12;
+ r.assets[0].download_count=3;
+ assert.equal(summarize(snapshot([[r]],[old,old])).total,31);
 });
-test('GitHub summary validation refuses malformed or negative counters and accepts a real zero',()=>{
-  const {validate}=require('../src/metrics');
-  const good={total:0,updated:Math.floor(Date.now()/1000)};
-  assert.deepEqual(validate(good),good);
-  for(const value of [{...good,total:-1},{...good,total:'5'},{...good,version:1},{...good,updated:0}])
-    assert.throws(()=>validate(value));
+test('invalid, duplicate, overflowing or legacy snapshots are rejected',()=>{
+ const row={tag:'v1',zip:10,time:at};
+ for(const rows of [[],[row,row],[{...row,zip:-1}],[{...row,zip:'8'}],[row,{...row,tag:'v2',zip:Number.MAX_SAFE_INTEGER}]])
+   assert.throws(()=>summarize({rows,at}));
+ assert.throws(()=>summarize({total:127,updated:1700000000}));
+ assert.throws(()=>validate({enabled:true,queue:[]}));
 });
-test('failed GitHub refresh retains the last verified snapshot and never reports a success',async()=>{
-  let saved={enabled:true,queue:[]}, sent=0;
-  const db={counterData:()=>saved,saveCounter:row=>{saved=row;}};
-  const {counter}=require('../src/metrics');
-  const send=async()=>sent++;
-  const live=counter(db,send,async()=>({total:19,updated:Math.floor(Date.now()/1000)}));
-  await live.refresh();
-  assert.equal(live.state.total,19);
-  const offline=counter(db,send,async()=>{throw Error('offline')});
-  await offline.refresh();
-  assert.equal(offline.state.total,19);
-  assert.equal(offline.state.status,'offline');
-  assert.equal(sent,0);
-  assert.equal(offline.state.queue,undefined);
+test('read-only download count coalesces requests and keeps last cache on outage or stale data',async()=>{
+ let stored=null,calls=0;
+ const db={downloadData:()=>stored,saveDownloads:row=>{stored=row}};
+ const live=counter(db,async()=>{calls++;return {total:298,updated:1700000001}});
+ assert.deepEqual(Object.keys(live).sort(),['refresh','state']);
+ await Promise.all([live.refresh(),live.refresh()]);
+ assert.equal(calls,1);
+ for(const read of [async()=>{throw Error('offline')},async()=>({total:10,updated:1700000000})]){
+   const offline=counter(db,read);await offline.refresh();
+   assert.deepEqual(offline.state,{total:298,updated:1700000001,status:'offline'});
+ }
+});
+test('old reporting preferences and pending IDs stay isolated from the download counter',async t=>{
+ const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'ark-total-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const db=require('../src/profile').profile(root);
+ const dir=path.join(root,'ARK-Update-Assistant');
+ fs.mkdirSync(dir,{recursive:true});
+ const old=path.join(dir,'success-counter.json'),fixture=JSON.stringify({enabled:true,queue:[{id:'old'}],cached:{total:127,updated:1700000000}});
+ fs.writeFileSync(old,fixture);
+ const c=counter(db,async()=>({total:42,updated:1700000000}));
+ assert.equal(c.state.total,null);
+ await c.refresh();
+ assert.equal(counter(db).state.total,42);
+ assert.equal(fs.readFileSync(old,'utf8'),fixture);
+});
+test('only a fixed public GitHub GET is made and no credentials are attached',async t=>{
+ const https=require('node:https'),{Readable}=require('node:stream');
+ const get=t.mock.method(https,'get',(url,opts,callback)=>{
+   assert.equal(url,'https://raw.githubusercontent.com/Sylvanysc/ARK-Update-Assistant/stats/downloads.json');
+   assert.deepEqual(Object.keys(opts).sort(),['agent','signal']);
+   const res=Readable.from([JSON.stringify(snapshot([[release('v1',12)]]))]);
+   res.statusCode=200;
+   callback(res);
+   return res;
+ });
+ const c=counter({network:()=>({mode:'direct'})});
+ await c.refresh();
+ assert.equal(get.mock.calls.length,1);
+ assert.equal(c.state.total,12);
 });

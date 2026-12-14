@@ -1080,15 +1080,12 @@ dialog label input {
 #content .qqLine button { margin-left:auto; }
 @media(max-width:540px){.support{padding:16px}.qqLine{gap:6px}.supportLinks,.qqLine{font-size:12px}.supportLinks a,.supportLinks button{padding:7px 8px}}
 
-.successStats,.successFigure,.successOptions,.successOptions label { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
-.successStats { margin:14px 0 0; padding:12px 22px; justify-content:space-between; background:linear-gradient(105deg,#e6f6ee,#f9fcfa); border:1px solid #c6e5d8; border-radius:14px; color:#165c50; font-size:14px; }
-.successStats[hidden] { display:none; }
-.successFigure { font-weight:600; }
-.successFigure strong { font:750 24px/1.25 'Segoe UI',sans-serif; color:#075b4b; font-variant-numeric:tabular-nums; }
-.successTick { display:grid; place-items:center; background:#0c7968; color:white; border-radius:50%; width:23px; height:23px; }
+.downloadStats,.downloadFigure,.downloadOptions { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.downloadStats { margin:14px 0 0; padding:12px 22px; justify-content:space-between; background:linear-gradient(105deg,#e6f6ee,#f9fcfa); border:1px solid #c6e5d8; border-radius:14px; color:#165c50; font-size:14px; }
+.downloadStats[hidden] { display:none; }
+.downloadFigure { font-weight:600; }
+.downloadFigure strong { font:750 24px/1.25 'Segoe UI',sans-serif; color:#075b4b; font-variant-numeric:tabular-nums; }
+.downloadTick { display:grid; place-items:center; background:#0c7968; color:white; border-radius:50%; width:23px; height:23px; }
 .syncNote { font-size:12px; color:#516e64; font-weight:400; }
-.successOptions label { color:#245a50; font-size:13px; gap:6px; }
-.successOptions input,.reviewCountRow input { accent-color:#087968; width:16px; height:16px; margin:0 4px 0 0; vertical-align:middle; }
-.successOptions button { background:#e0f2eb; font-size:12px; }
-#content .reviewCountRow { display:block; background:#edf7f3; color:#23584c; font-size:13px; margin:10px 0; }
-@media(max-width:590px){.successStats{padding:13px}.successFigure,.successOptions{gap:6px 8px}.syncNote{flex-basis:100%}.successOptions{width:100%;justify-content:space-between}}
+.downloadOptions button { background:#e0f2eb; font-size:12px; }
+@media(max-width:590px){.downloadStats{padding:13px}.downloadFigure,.downloadOptions{gap:6px 8px}.syncNote{flex-basis:100%}}

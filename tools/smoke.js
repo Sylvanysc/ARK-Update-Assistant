@@ -69,8 +69,7 @@ async function test() {
     assert.equal(data.version, require('../package.json').version);
     const ack = await fetch(origin + '/action', { method: 'POST', headers, body: 'notice-once' });
     assert.equal((await ack.json()).noticeRequired, false);
-    const optout = await fetch(origin+'/action',{method:'POST',headers,body:'count-off'});
-    assert.equal((await optout.json()).metrics.enabled,false);
+    for(const body of ['count-on','count-off']) assert.equal((await fetch(origin+'/action',{method:'POST',headers,body})).status,409);
     if (data.install) {
       const start = await fetch(origin + '/action', {method:'POST', headers, body:'mod-check'});
       assert.equal(start.status,200);
@@ -93,7 +92,8 @@ async function test() {
     assert(off.ok);
     if (child.exitCode === null) await once(child, 'exit');
     assert.equal(fs.readdirSync(dir).length, 2);
-    assert.deepEqual(fs.readdirSync(path.join(dir, 'ARK-Update-Assistant')), ['network-v1.json','success-counter.json']);
+    const prefs=fs.readdirSync(path.join(dir,'ARK-Update-Assistant'));
+    assert(prefs.includes('network-v1.json') && prefs.every(name=>['network-v1.json','download-count-v1.json'].includes(name)));
     // Relaunch the same portable EXE with an existing per-user language override.
     const selected = data.language === 'en' ? 'zh' : 'en';
     require('../src/profile').profile(dir).saveLanguage(selected);
@@ -112,7 +112,7 @@ async function test() {
         await new Promise((resolve) => setTimeout(resolve, 200));
         view = await (await fetch(address.origin + '/status', { headers: auth })).json();
       } while (view.busy);
-      assert.equal(view.metrics.enabled,false);
+      assert(!('enabled' in view.metrics));
       assert(!('queue' in view.metrics));
       assert.equal(view.language, selected);
       assert.equal(view.languageMode, selected);

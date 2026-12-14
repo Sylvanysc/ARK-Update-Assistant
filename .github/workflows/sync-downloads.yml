@@ -1,0 +1,43 @@
+name: Sync public ZIP downloads
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: release-downloads
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Sylvanysc/ARK-Update-Assistant' && (github.ref == 'refs/heads/main' || github.event_name == 'release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: main
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Count public ZIP downloads and publish changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | node tools/downloads.js > downloads.json
+          path="repos/$GITHUB_REPOSITORY/contents"
+          sha=$(gh api "$path?ref=stats" --jq '.[]|select(.name=="downloads.json")|.sha')
+          args=()
+          if [[ -n "$sha" ]]; then
+            gh api "$path/downloads.json?ref=stats" --jq .content | base64 -d > previous.json
+            if jq -e --slurp '.[0].rows == .[1].rows' previous.json downloads.json > /dev/null; then
+              echo "Download counts unchanged"
+              exit 0
+            fi
+            args=(-f "sha=$sha")
+          fi
+          jq '[.rows[].zip]|add' downloads.json
+          gh api -X PUT "$path/downloads.json" -f branch=stats -f message='Sync Windows ZIP downloads' \
+            "${args[@]}" -f content="$(base64 -w0 downloads.json)" --silent

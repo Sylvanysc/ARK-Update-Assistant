@@ -438,50 +438,24 @@ const backupErrors = {
   preference: '副本已校验，但未能记住文件夹。',
   failed: '备份未完成。请检查文件夹权限和剩余空间后重试。',
 };
-let savingCount=false;
-async function changeCount(input) {
-  if(savingCount || sim) return;
-  const enabled=input.checked;
-  savingCount=true;
-  if($('confirmUpdate')) $('confirmUpdate').disabled=true;
-  input.disabled=true;
-  try {
-    const result=await request(enabled?'count-on':'count-off');
-    actual=result;
-  } catch {
-    window.alert(tr('无法保存统计设置，请重新尝试。'));
-  } finally {
-    savingCount=false;
-    paint(sim || actual);
-  }
-}
-$('shareCount').onchange=()=>changeCount($('shareCount'));
-// Fixed once at 182 ZIP downloads. GitHub success.json and cached totals hold only reports.
-const historicalBase = Math.round(182 * 0.70);
-const countDescription='助手从 GitHub 读取成功上报次数。默认在更新成功后向 Cloudflare 计数服务发送一个随机编号用于去重，不发送账号、版本、路径或日志。服务商可能看到来源 IP。可在首页或确认更新前关闭上报。';
+const countDescription='助手只从 GitHub 读取公开的安装包下载量，不上报更新结果，也不发送设备标识。GitHub 可能看到请求的来源 IP。';
 $('countInfo').onclick=()=>{
-  modal('metrics','成功更新统计');
+  modal('metrics','下载统计');
+  note('统计所有公开版本的 Windows x64 ZIP 安装包，含预览版。重复下载也可能计入，无法据此判断独立用户数或成功更新次数。');
+  note('GitHub 定时汇总，数字可能延迟。连接失败时显示本机缓存，统计不可用时仍可更新。');
   note(countDescription);
-  if(actual.metrics?.pending)note('有待发送的成功记录。助手将在空闲时自动重试，不影响更新。');
-  note('统计开启前的 182 次 ZIP 下载按 70% 折算为 127 次，基数固定。此后只加通过校验并提交安装记录的成功上报。重复下载和多次更新都可能计入，不能据此计算用户数或成功率。');
-  note('GitHub 每小时同步一次，显示可能延迟。离线时最多保留待发送记录 7 天，关闭上报会清空队列。服务端仅保留编号摘要约 30 天，不公开明细。');
   button('知道了',close);
 };
 function paintCount(s) {
-  $('successStats').hidden=!!sim;
+  $('downloadStats').hidden=!!sim;
   if(sim) return;
   const m=s.metrics || {};
-  const has=Number.isSafeInteger(m.total) && m.total>=0 && Number.isSafeInteger(m.total+historicalBase);
-  text('successTotal',has?(historicalBase+m.total).toLocaleString(language==='zh'?'zh-CN':'en-US'):'—');
+  const has=Number.isSafeInteger(m.total) && m.total>=0;
+  text('downloadTotal',has?m.total.toLocaleString(language==='zh'?'zh-CN':'en-US'):'—');
   const syncNote = has ? (m.status==='online'?'':'上次同步结果') :
     m.status==='loading'?'正在同步 GitHub…':'暂未同步';
-  text('successSource',syncNote);
-  $('successSource').hidden=!syncNote;
-  for(const input of [$('shareCount'),$('reviewCount')]) {
-    if(!input) continue;
-    if(!savingCount)input.checked=!!m.enabled;
-    input.disabled=savingCount || !!s.noticeRequired || (s.busy && s.phase!=='review');
-  }
+  text('downloadSource',syncNote);
+  $('downloadSource').hidden=!syncNote;
 }
 let reviewShown = false;
 function showBackup(review) {
@@ -512,16 +486,6 @@ function showBackup(review) {
   status.setAttribute('role', 'status');
   content.append(status);
   if (review) {
-    if(!sim) {
-      const row=element('label','','reviewCountRow');
-      const input=element('input','');
-      input.type='checkbox';
-      input.id='reviewCount';
-      input.checked=!!actual.metrics?.enabled;
-      input.onchange=()=>changeCount(input);
-      row.append(input,document.createTextNode(tr('更新成功后自动发送一次随机编号给 Cloudflare 计数服务，不包含账号和版本。')));
-      content.append(row);
-    }
     const totals = (sim || actual).totals;
     if (totals && (totals.added || totals.removed || totals.renamed))
       note([tr('新增')+' '+totals.added,tr('移除')+' '+totals.removed,tr('重命名')+' '+totals.renamed].join('  ·  '));
@@ -552,7 +516,7 @@ function refreshBackup(s) {
     if (ok || lock) skip.checked = false;
     skip.disabled = lock || ok;
     skip.parentElement.hidden = ok;
-    $('confirmUpdate').disabled = savingCount || lock || (!ok && !skip.checked);
+    $('confirmUpdate').disabled = lock || (!ok && !skip.checked);
     $('cancelReview').disabled = lock;
   }
   $('pickFolder').disabled = lock || !!sim || !!skip?.checked;

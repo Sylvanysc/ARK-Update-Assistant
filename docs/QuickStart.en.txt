@@ -3,9 +3,9 @@ https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
 
-Successful update counter
+Total downloads
 
-After verification and commit, the assistant sends a random ID to a Cloudflare counter by default to prevent duplicates. It sends no version, account, path or log data. You can disable reporting on the dashboard or before confirming an update. This also clears queued reports. Providers may see your IP address. The dashboard adds a fixed baseline of 127 (182 historical ZIP downloads at an assumed 70%, rounded) to reported updates across all versions, synced hourly from GitHub.
+The assistant reads public download counts from GitHub. It sends no update results or device identifiers. GitHub may see your IP address. The total includes Windows x64 ZIP downloads across all public releases and previews. Repeat downloads can count. The total cannot measure unique users or successful updates.
 
 Network and manifest checks
 
