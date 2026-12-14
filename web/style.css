@@ -1043,3 +1043,51 @@ dialog label input {
 #content .modTip p { margin:4px 0 10px; line-height:1.55; }
 @media(max-width:1080px){.modGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.modGrid{grid-template-columns:1fr}.modActions{gap:6px}.modPanel .heading{gap:12px}}
+
+.prep { margin-top: 14px; background:#fff; border:1px solid var(--line); border-radius:14px; padding:11px 20px; }
+.prepRow,.prepTools,#checks { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+.prepRow { justify-content:space-between; }
+.prep button { color:#096d60; font-size:13px; padding:6px 9px; border-radius:7px; background:#edf6f3; }
+.prep #prepToggle { font-weight:650; color:#203d38; background:none; padding-left:0; }
+.prep button:disabled { opacity:.55; }
+.prep button:hover:not(:disabled) { background:#deefea; }
+#checks { margin-top:9px; padding:12px 0 3px; border-top:1px solid var(--line); color:var(--sub); font-size:13px; }
+#checks .pass { color:#087361; }
+#checks .pending { color:#986124; }
+#choices button { display:block; width:100%; text-align:left; margin:8px 0; overflow-wrap:anywhere; }
+.prep[hidden],#checks[hidden],.prep button[hidden] {display:none}
+@media(max-width:600px){.prep{padding:10px 14px}.prepTools{gap:6px}#checks{align-items:flex-start;flex-direction:column}}
+
+#content .gameChoice { text-align:left; overflow-wrap:anywhere; white-space:normal; line-height:1.55; height:auto; padding:12px 15px; }
+#content .gameChoice + .cta:not(.gameChoice) { background:#eaf5f2; color:#096d60; }
+
+.support { margin-top:16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px 32px; background:#f7fcfa; padding:20px 24px; border-radius:16px; border:1px solid #cfe4dc; }
+.support.complete { background:#e6f8ef; border-color:#93cbbb; }
+.support>div:first-child { flex:1 1 365px; }
+.support h2 { color:#10594f; font-size:16px; }
+.support p { margin:6px 0 0; line-height:1.7; color:#43625b; font-size:13px; max-width:660px; text-wrap:balance; }
+.supportActions { max-width:100%; }
+.qqLine,.supportLinks { display:flex; gap:6px 10px; align-items:center; flex-wrap:wrap; font-size:13px; }
+.qqLine strong { user-select:all; font-size:15px; letter-spacing:.5px; }
+.qqLine button,.supportLinks button,.supportLinks a { border-radius:8px; padding:6px 10px; color:#09685b; background:#e0f1eb; font-weight:600; text-decoration:none; }
+.supportLinks { margin-top:10px; }
+.supportLinks a { background:white; border:1px solid #c4ded6; }
+.supportLinks button { color:white; background:#087968; border:1px solid #087968; }
+.supportLinks button:hover:not(:disabled) { background:#055e51; }
+.supportLinks a:hover,.qqLine button:hover { background:#d4eae3; }
+#content .qqLine { padding:11px 12px; background:#f0f7f4; border-radius:10px; }
+#content .qqLine button { margin-left:auto; }
+@media(max-width:540px){.support{padding:16px}.qqLine{gap:6px}.supportLinks,.qqLine{font-size:12px}.supportLinks a,.supportLinks button{padding:7px 8px}}
+
+.successStats,.successFigure,.successOptions,.successOptions label { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; }
+.successStats { margin:14px 0 0; padding:12px 22px; justify-content:space-between; background:linear-gradient(105deg,#e6f6ee,#f9fcfa); border:1px solid #c6e5d8; border-radius:14px; color:#165c50; font-size:14px; }
+.successStats[hidden] { display:none; }
+.successFigure { font-weight:600; }
+.successFigure strong { font:750 24px/1.25 'Segoe UI',sans-serif; color:#075b4b; font-variant-numeric:tabular-nums; }
+.successTick { display:grid; place-items:center; background:#0c7968; color:white; border-radius:50%; width:23px; height:23px; }
+.syncNote { font-size:12px; color:#516e64; font-weight:400; }
+.successOptions label { color:#245a50; font-size:13px; gap:6px; }
+.successOptions input,.reviewCountRow input { accent-color:#087968; width:16px; height:16px; margin:0 4px 0 0; vertical-align:middle; }
+.successOptions button { background:#e0f2eb; font-size:12px; }
+#content .reviewCountRow { display:block; background:#edf7f3; color:#23584c; font-size:13px; margin:10px 0; }
+@media(max-width:590px){.successStats{padding:13px}.successFigure,.successOptions{gap:6px 8px}.syncNote{flex-basis:100%}.successOptions{width:100%;justify-content:space-between}}

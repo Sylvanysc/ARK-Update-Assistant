@@ -30,6 +30,7 @@ const systemCodes = [
   'ENETUNREACH',
 ];
 function codeOf(e) {
+  if (/^ARK-(?:100[1-5]|110[1-9]|200[12]|3001|3101|400[12]|5001)$/.test(e?.code)) return e.code;
   const text = String(e?.message || '');
   const http =
     e?.statusCode ??
@@ -46,6 +47,11 @@ function codeOf(e) {
 }
 // No raw exception text, URL, credentials, file names or log data in issue links.
 function diagnostic(phase, e) {
-  return { stage: Object.hasOwn(stages, phase) ? stages[phase] : '其他', code: codeOf(e) };
+  const raw = codeOf(e);
+  const code = phase === 'scan' && raw === 'UNKNOWN' ? 'ARK-1099'
+    : phase === 'auth' && raw === 'UNKNOWN' ? 'ARK-3001'
+    : phase === 'download' && raw === 'HTTP 403' ? 'ARK-3101'
+    : raw === 'EBUSY' ? 'ARK-4002' : raw;
+  return { stage: Object.hasOwn(stages, phase) ? stages[phase] : '其他', code };
 }
 module.exports = { version, codeOf, diagnostic };

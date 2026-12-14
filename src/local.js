@@ -5,8 +5,8 @@ const { execFileSync, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const { APP, products } = require('./catalog');
 const names = Object.fromEntries(products.filter((p) => p.id).map((p) => [p.id, p.zh]));
-const check = (ok, msg) => {
-  if (!ok) throw new Error(msg);
+const check = (ok, msg, code) => {
+  if (!ok) throw Object.assign(new Error(msg), code ? { code } : {});
 };
 const system = (name) => path.join(process.env.SystemRoot, 'System32', name + '.exe');
 function reg(sub, key) {
@@ -87,25 +87,50 @@ function parse(text) {
     pending: build !== target || !!(flags & 2),
   };
 }
-function locate() {
-  const steam = path.resolve(
+function locate({steam: override, selected, report = {}} = {}) {
+  const steam = path.resolve(override ||
     reg('', 'SteamPath') ||
       path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam'),
   );
   const libraries = path.join(steam, 'steamapps', 'libraryfolders.vdf');
-  const extra = fs.existsSync(libraries)
-    ? [...fs.readFileSync(libraries, 'utf8').matchAll(/"path"\s+"([^"]+)"/gi)].map((m) =>
-        m[1].replaceAll('\\\\', '\\'),
-      )
-    : [];
-  for (const lib of new Set([steam, ...extra])) {
-    const apps = path.resolve(lib, 'steamapps'),
-      file = path.join(apps, 'appmanifest_' + APP + '.acf');
-    if (!fs.existsSync(file)) continue;
-    const text = fs.readFileSync(file, 'utf8'),
-      meta = parse(text);
-    const root = path.join(apps, 'common', meta.dir);
-    if (!fs.existsSync(path.join(root, 'ShooterGame', 'Binaries', 'Win64', 'ArkAscended.exe'))) continue;
+  const manual = selected && path.resolve(selected);
+  const libs = new Map();
+  function include(dir) {
+    if (!/^[a-z]:[\\/]/i.test(dir) || dir.slice(2).includes(':')) return;
+    const absolute = path.resolve(dir);
+    libs.set(absolute.toLowerCase(), absolute);
+  }
+  let problem;
+  if (manual) {
+    check(/^[a-z]:[\\/]/i.test(selected) && !selected.slice(2).includes(':') &&
+      /\\steamapps\\common\\[^\\]+$/i.test(manual), '请选择 steamapps 下 common 中的 ARK 游戏文件夹。','ARK-1005');
+    include(path.resolve(manual,'../../..'));
+  } else {
+    include(steam);
+    try {
+      if (fs.existsSync(libraries)) {
+        for(const m of fs.readFileSync(libraries,'utf8').matchAll(/"path"\s+"([^"]+)"/gi))
+          include(m[1].replaceAll('\\\\','\\'));
+      }
+    } catch(e) { problem = e; }
+  }
+  report.libraries = libs.size;
+  report.skipped = 0;
+  const found = [];
+  function inspect(lib) {
+    const apps = path.resolve(lib,'steamapps'),file = path.join(apps,'appmanifest_'+APP+'.acf');
+    if (!fs.existsSync(file)) return;
+    installPath(file);
+    const text = fs.readFileSync(file,'utf8');
+    let meta;
+    try { meta = parse(text); }
+    catch { check(false,'ARK 安装清单不完整，请在 Steam 验证安装或选择其他游戏库。','ARK-1003'); }
+    const root = path.join(apps,'common',meta.dir);
+    if (manual && manual.toLowerCase() !== root.toLowerCase()) return;
+    const exe = path.join(root,'ShooterGame','Binaries','Win64','ArkAscended.exe');
+    if (!fs.existsSync(exe)) return;
+    installPath(root,true);
+    installPath(exe);
     const stat = fs.statfsSync(root);
     const work = path.join(apps, '.ark-update-assistant', APP + '', meta.build + '-' + meta.target);
     return {
@@ -121,6 +146,21 @@ function locate() {
       volume: path.parse(root).root,
     };
   }
+  for (const lib of libs.values()) {
+    try {
+      const candidate = inspect(lib);
+      if(candidate) found.push(candidate);
+    } catch(e) {
+      report.skipped++;
+      problem ??= e;
+    }
+  }
+  if(found.length > 1) throw Object.assign(Error('检测到多个 ARK 安装，请选择本次更新的游戏目录。'),
+    {code:'ARK-1004',choices:found.map(x=>x.root)});
+  if(found.length) return found[0];
+  if(problem) throw problem;
+  check(!manual,'所选文件夹与 Steam 安装记录不匹配，请重新选择。','ARK-1005');
+  check(fs.existsSync(steam),'未找到 Steam 目录，请启动 Steam 后重新检测。','ARK-1001');
   return null;
 }
 function confined(root, rel) {

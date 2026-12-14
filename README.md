@@ -4,13 +4,33 @@
 
 为 Windows x64 上的 Steam 版《方舟：生存飞升》准备的中英文双语免安装工具。在游戏盘空间有限时，先看本次更新要下载多少、需要多少临时空间，再决定是否原地更新。
 
-**[下载 v0.7.0 · Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.0/ARK-Update-Assistant-v0.7.0-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.0)
+**[下载 v0.7.1 · Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.1/ARK-Update-Assistant-v0.7.1-win-x64.zip)** · [版本说明和校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.1)
 
-解压后运行 **ARK-Update-Assistant.exe**，无需安装 Node.js。v0.7.0 支持含新增、移除和重命名文件的补丁，并加强了清单核验、文件写入保护和中断恢复。
+解压后运行 **ARK-Update-Assistant.exe**，无需安装 Node.js。如果助手没有找到游戏，点击 **选择游戏目录**，从检测到的安装中选择，或点 **浏览其他文件夹…** 手动指定位置。
 
 > **建议先备份存档。** 原地更新直接改写游戏文件，没有完整回滚副本。断电、强制关闭或校验失败可能需要用 Steam 修复或重新下载。本版使用临时自签名，Windows 可能提示未知发布者。请勿安装测试证书或降低系统安全设置。此版本已通过本机扫描和模拟更新测试，尚未用真实在线补丁完成端到端验证。
 
-## v0.7.0 有哪些变化
+## 咨询与反馈
+
+项目还在开发阶段，你的使用体验对我很重要。如果助手帮到了你，欢迎[告诉我这次更新是否顺利](https://github.com/Sylvanysc/ARK-Update-Assistant/issues/new)，或在 [GitHub 上点个 Star](https://github.com/Sylvanysc/ARK-Update-Assistant) 支持我。
+
+**咨询与反馈 QQ 群 `1137902602`**。在 QQ 里搜索群号即可申请加入。请勿在群内发送登录二维码、验证码、令牌、存档或原始日志。
+
+## v0.7.1 有哪些变化
+
+- **更快选择游戏目录。** 直接列出已识别的安装，只有点「浏览其他文件夹…」才打开系统选择器。手动选择 `steamapps\common` 下的 ARK 文件夹即可。本次选择仅在当前会话有效，仍不支持重定向路径。
+- **更新准备。** 展开检查结果可定位更新卡在哪一步。`ARK-1003` 表示安装记录异常，`ARK-1004` 表示检测到多个安装。遇到 `ARK-1101` 至 `ARK-1104`，先在 Steam 下载页等待更新准备完成，暂停后回到助手重新检测。
+- **缓存管理与中断恢复。** 先预览可释放的空间，确认后才清理已完成补丁中校验通过的缓存块。当前任务、恢复数据、备份和未知文件都会保留。恢复时会扣除已分配的文件增长空间，仍预留 2 GiB。
+- **找回误关的页面。** 在助手控制台输入 `R` 并回车重新打开页面，`S` 查看状态，空闲时可用 `Q` 退出。登录期间快捷键暂停。
+- **问题反馈。** 提交前可预览检查结果、库数量、恢复状态和网络模式。助手生成的摘要不含本机路径或代理地址。
+
+### 成功更新统计
+
+**默认开启，可在首页或确认更新前关闭「自动上报更新成功」。** 助手校验通过并提交 Steam 安装记录后，向 Cloudflare 计数服务发送一个随机编号用于去重。请求正文不含账号、版本、路径或日志。网络服务商可能看到来源 IP。关闭后会清空待发队列，仍会从 GitHub 读取公开汇总。统计服务不可用不影响更新。
+
+首页合计包含[历史基数](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/history.json)和[全版本成功上报次数](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/success.json)。统计启用前的 182 次 ZIP 下载按假设的 70% 折算为固定的 127 次。之后只加上报次数，GitHub 每小时同步一次，显示可能延迟。这个数字不能用来计算独立玩家数或成功率。[查看统计细节](docs/success-metrics-plan.zh.md)
+
+## 补丁如何处理文件变化
 
 **更新前先看文件变化。** 如果补丁改变了文件路径，更新进度和确认窗口会列出新增、移除和重命名的数量。下图的「新增 3 · 移除 1 · 重命名 2」是演示数据。选择「体验演示」即可查看，无需登录 Steam。
 
@@ -30,7 +50,7 @@
 
 [安全加固细节](docs/HARDENING.md) · [文件变更与中断恢复](docs/STRUCTURAL.md)
 
-![v0.7.0 中文演示，更新进度下方列出新增、移除和重命名数量](docs/update-ready.png)
+![v0.7.1 中文演示，更新进度下方列出新增、移除和重命名数量](docs/update-ready.png)
 
 ## 界面语言
 
@@ -82,7 +102,7 @@
 在下载目录中可用 PowerShell 计算压缩包的 SHA-256，与发布页的 `SHA256SUMS.txt` 对照。
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.7.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.7.1-win-x64.zip -Algorithm SHA256
 ```
 
 ## 什么时候适用
@@ -153,14 +173,14 @@ npm test
 npm start
 ```
 
-退出助手后，以下命令依次构建单文件程序、测试界面、在临时目录验证程序并打包。输出在 `dist/v0.7.0` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
+退出助手后，以下命令依次审计依赖、测试界面、构建单文件程序、在临时目录验证程序并打包。输出在 `dist/v0.7.1` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
 
 ```powershell
 npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.7.0
+node tools/provenance.js dist/v0.7.1
 ```
 
 ## 来源与许可

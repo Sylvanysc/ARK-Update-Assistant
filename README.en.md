@@ -4,16 +4,36 @@
 
 Short on disk space for an **ARK: Survival Ascended** update? This portable Windows x64 app reads the update queued by Steam, estimates how much free space you need, and can patch existing game files in place. It plans the update around the base game and the DLC you have installed.
 
-**[Download v0.7.0 for Windows x64 (ZIP)](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.0/ARK-Update-Assistant-v0.7.0-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.0)
+**[Download v0.7.1 for Windows x64 (ZIP)](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.1/ARK-Update-Assistant-v0.7.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.1)
 
 Extract the ZIP and run **ARK-Update-Assistant.exe**. You can back up saves without signing in. After Steam sign-in, the assistant waits for you to confirm the update.
 
 > [!WARNING]
 > **Back up `ShooterGame\Saved` outside the game folder before updating.** The assistant overwrites game files without keeping a full rollback copy. A power failure, forced shutdown, or failed verification may require a repair or a fresh download through Steam.
 >
-> Version `v0.7.0` uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
+> Version `v0.7.1` uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
 
-## What's new in v0.7.0
+## Support and feedback
+
+This project is still in development, and your experience matters to me. If the assistant helped you, I’d love to [hear how your update went](https://github.com/Sylvanysc/ARK-Update-Assistant/issues/new). You can also [star the project on GitHub](https://github.com/Sylvanysc/ARK-Update-Assistant).
+
+**QQ group for support and feedback** — search for `1137902602` in QQ to request access. Keep login QR codes, verification codes, tokens, save files and raw logs out of the group.
+
+## What's new in v0.7.1
+
+- **Faster folder selection.** Click **Choose game folder** to see detected installations immediately. **Browse for another folder…** opens the Windows picker. Select the ARK folder under `steamapps\common`. Your choice lasts for this session. Redirected paths remain unsupported.
+- **Update readiness.** Expand the checks to find out what needs attention. `ARK-1003` indicates an invalid install record and `ARK-1004` means multiple installs were found. For `ARK-1101` through `ARK-1104`, let Steam prepare the update in Downloads, pause it and rescan.
+- **Cache cleanup and recovery.** Open **Manage cache** to preview the space you can reclaim. Confirm to remove verified chunks from completed patches. Active jobs, recovery data, backups and unknown files are preserved. Recovery takes previously allocated file growth into account and keeps a 2 GiB margin.
+- **Reopen a closed dashboard.** Type `R` in the assistant console and press Enter. Use `S` for status or `Q` to quit when idle. Shortcuts pause during sign-in.
+- **Issue reports.** Preview checks, library counts, recovery status and network mode before submitting. The generated summary omits local paths and proxy addresses.
+
+### Successful update counter
+
+**Reporting is on by default.** Clear **Report successful updates** on the dashboard or before confirming an update to opt out. After verification and commit, the assistant sends a random identifier to a Cloudflare counter for deduplication. The request body excludes accounts, versions, paths and logs. Network providers may see your IP address. Opting out clears pending reports. The assistant still reads the public total from GitHub. A counter outage does not block updates.
+
+The dashboard combines a [fixed baseline](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/history.json) with [reports across all versions](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/success.json). The baseline of 127 comes from 182 ZIP downloads before reporting began, assuming 70% completion and rounding once. Only reports count toward subsequent increases. GitHub syncs hourly and may lag. The total cannot measure unique players or the success rate.
+
+## How file changes are handled
 
 **Review file changes before writing.** When paths change, both the update panel and the confirmation dialog show how many files will be added, removed or renamed. Select **Try demo** to see the sample plan below without signing in.
 
@@ -33,7 +53,7 @@ Extract the ZIP and run **ARK-Update-Assistant.exe**. You can back up saves with
 
 [Security details](docs/HARDENING.md) · [File changes and recovery](docs/STRUCTURAL.md)
 
-![v0.7.0 demo showing added, removed and renamed files below the progress bars](docs/preview-en.png)
+![v0.7.1 demo showing added, removed and renamed files below the progress bars](docs/preview-en.png)
 
 ## Language
 
@@ -60,7 +80,7 @@ If an older version stopped during writing, verify the game files through Steam 
 Before running the app, open PowerShell in the download folder and compare the result of this command with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.7.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.7.1-win-x64.zip -Algorithm SHA256
 ```
 
 ### Try the demo
@@ -174,10 +194,10 @@ npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.7.0
+node tools/provenance.js dist/v0.7.1
 ```
 
-The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.7.0`.
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.7.1`.
 
 ## Credits and license
 

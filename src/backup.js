@@ -13,9 +13,9 @@ function fail(code) {
 
 // Only a native folder picker can supply the destination. No commands or
 // filesystem paths are accepted from the dashboard.
-async function choose(language) {
+async function choose(language, game = false, initial = '') {
   const ps = L.system('WindowsPowerShell\\v1.0\\powershell');
-  const title = language === 'zh' ? '选择一个游戏安装目录以外的存档备份文件夹' : 'Choose a backup folder outside the game directory';
+  const title = game ? (language === 'zh' ? '请选择 steamapps 下 common 中的 ARK 游戏文件夹。' : 'Choose the ARK game folder inside steamapps / common.') : language === 'zh' ? '选择一个游戏安装目录以外的存档备份文件夹' : 'Choose a backup folder outside the game directory';
   const script = [
     "$ErrorActionPreference='Stop'",
     'Add-Type -AssemblyName System.Windows.Forms',
@@ -26,6 +26,8 @@ async function choose(language) {
     '$owner.Opacity=0',
     '$owner.Show()',
     '$dialog=New-Object System.Windows.Forms.FolderBrowserDialog',
+    ...(game ? ['$dialog.ShowNewFolderButton=$false',
+      'if ($env:ARK_GAME_INITIAL) { $dialog.SelectedPath=$env:ARK_GAME_INITIAL }'] : []),
     "$dialog.Description='" + title + "'",
     'try { if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) {',
     '[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath)))',
@@ -33,7 +35,7 @@ async function choose(language) {
   ].join('\n');
   const { stdout } = await promisify(execFile)(ps,
     ['-NoProfile', '-NoLogo', '-STA', '-NonInteractive', '-Command', script],
-    { windowsHide: true, timeout: 300000, maxBuffer: 65536, cwd: path.dirname(ps) });
+    { env:{...process.env,ARK_GAME_INITIAL:game ? initial : ''}, windowsHide: true, timeout: 300000, maxBuffer: 65536, cwd: path.dirname(ps) });
   return Buffer.from(stdout.trim(), 'base64').toString('utf8');
 }
 

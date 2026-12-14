@@ -80,10 +80,12 @@ function summarize(jobs) {
   totals.reserve = totals.cache + totals.grow + 2 * GiB;
   return totals;
 }
-function localPlan(g) {
+function localPlan(g, report = {}) {
+  check(g.target !== g.build,'Steam 尚未生成目标版本。请在下载页开始更新，准备完成后暂停并重新检测。','ARK-1101');
+  report.target = true;
   check(
     g.pending && g.target !== g.build && BigInt(g.target) > BigInt(g.build) && g.branch === 'public',
-    '仅支持 Steam 已排队的公开分支更新',
+    '仅支持 Steam 已排队的公开分支更新','ARK-1105',
   );
   installPath(g.root, true);
   const dir = path.join(g.apps, 'downloading');
@@ -95,18 +97,22 @@ function localPlan(g) {
       .map((s) => s.match(new RegExp('^depot_' + d.id + '_' + d.old + '_(\\d+)\\.delta$')))
       .filter(Boolean);
     if (!matches.length) continue;
-    check(matches.length === 1, '存在多个更新目标，请先在 Steam 中刷新下载');
+    check(matches.length === 1, '存在多个更新目标，请先在 Steam 中刷新下载','ARK-1104');
+    report.delta = true;
     const target = matches[0][1];
     const get = (id) => {
       const file = path.join(g.steam, 'depotcache', d.id + '_' + id + '.manifest');
-      check(fs.existsSync(file), '缺少本地清单，请先在 Steam 下载页检查更新');
+      check(fs.existsSync(file), '缺少本地清单，请先在 Steam 下载页检查更新','ARK-1103');
       plain(file);
-      const m = loadManifest(file);
-      check(+m.depot_id === d.id && String(m.gid_manifest) === id, '清单编号不匹配');
+      let m;
+      try { m = loadManifest(file); }
+      catch { check(false,'清单解析失败，请通过 Steam 刷新更新。','ARK-1106'); }
+      check(+m.depot_id === d.id && String(m.gid_manifest) === id, '清单编号不匹配','ARK-1106');
       return m;
     };
     jobs.push(makeJob({ ...d, target, marker: matches[0][0] }, get(d.old), get(target)));
   }
+  check(jobs.length,'未找到差分文件。请在 Steam 下载页开始更新，准备完成后暂停并重新检测。','ARK-1102');
   const totals = summarize(jobs);
   for (const {d} of jobs) {
     const src = path.join(dir, d.marker);
@@ -118,7 +124,7 @@ function localPlan(g) {
   check(
     jobs.length && (totals.verify > 0 || structural) &&
       (!g.stage || g.stage === totals.verify || (structural && g.stage === totals.verify - renamedBytes)),
-    'Steam 差分清单尚不完整。请先让 Steam 尝试更新，暂停后重新检测。',
+    'Steam 差分清单尚不完整。请先让 Steam 尝试更新，暂停后重新检测。','ARK-1107',
   );
   const used = new Set();
   for (const j of jobs)
@@ -132,17 +138,46 @@ function localPlan(g) {
     for (const d of g.depots) {
       if (jobs.some(j => j.d.id === d.id)) continue;
       const file = path.join(g.steam, 'depotcache', d.id + '_' + d.old + '.manifest');
-      check(fs.existsSync(file), '无法核实全部已安装内容库的文件归属，请使用 Steam 更新。');
+      check(fs.existsSync(file), '无法核实全部已安装内容库的文件归属，请使用 Steam 更新。','ARK-1108');
       plain(file);
       const m = loadManifest(file);
-      check(+m.depot_id === d.id && String(m.gid_manifest) === d.old, '清单编号不匹配');
+      check(+m.depot_id === d.id && String(m.gid_manifest) === d.old, '清单编号不匹配','ARK-1106');
       witnesses.push({ d: {...d, target:d.old}, targetHash:fingerprint(m),
         ownership: files(m).map(f => f.filename.toLowerCase()) });
     }
     layoutOps.ownership(jobs, witnesses);
     layoutOps.preflight(g, jobs, fs.existsSync(path.join(g.work, 'started.json')));
   }
+  report.manifests = true;
   return { jobs, totals, witnesses };
+}
+function identityOf({jobs,witnesses}) {
+  return JSON.stringify(layoutOps.manifestChecks(jobs,witnesses)
+    .map(j=>[j.d.id,j.d.old,j.d.target,j.sourceHash,j.targetHash]));
+}
+// Accounting never authorizes a write. Recovery still validates the plan,
+// authenticates manifests and checks all final hashes before commit.
+async function space(g,plan,recover,writing=false) {
+  const {jobs,totals} = plan;
+  let allocated = 0;
+  if (recover) {
+    try {
+      const id = identityOf(plan), marker = path.join(g.work,'started.json');
+      check(plain(marker).size === Buffer.byteLength(id) && fs.readFileSync(marker,'utf8') === id,'Invalid plan');
+      allocated = await layoutOps.allocated(g,jobs,id);
+      for (const j of jobs) for (const f of j.plan.files) {
+        if (f.size <= f.oldSize) continue;
+        const st = installPath(confined(g.root,f.filename));
+        if (st.size === f.size) allocated += Math.max(0,Math.min(st.size,(st.blocks || 0)*512)-f.oldSize);
+      }
+    } catch(e) {
+      if (e.code === 'INSTALL_REDIRECT') throw e;
+      check(false,'恢复记录或文件与补丁不一致，请使用 Steam 验证游戏完整性。','ARK-2002');
+    }
+  }
+  const cached = writing ? totals.cache : module.exports.cacheSize(g,jobs);
+  const needed = writing ? totals.grow + 2 * GiB - allocated : totals.reserve - cached - allocated;
+  return {allocated,cached,needed};
 }
 function checkRemote(g, jobs, apps) {
   const base = apps[g.appId || 2399830]?.appinfo?.depots;
@@ -191,7 +226,7 @@ async function verifyOld(g, jobs, step) {
   for (const j of jobs)
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
-      check((await digest(p, (n) => step?.(n, j.d, f.filename))) === f.previous, '原文件校验失败，请使用 Steam 验证游戏完整性');
+      check((await digest(p, (n) => step?.(n, j.d, f.filename))) === f.previous, '原文件校验失败，请使用 Steam 验证游戏完整性','ARK-4001');
     }
 }
 function cacheFile(g, j, op) {
@@ -340,7 +375,7 @@ async function verifyNew(g, jobs, step) {
       const p = confined(g.root, f.filename);
       check(
         installPath(p).size === f.size && (await digest(p, (n) => step(n, j.d, f.filename))) === f.expected,
-        '新版本校验失败，未提交安装记录',
+        '新版本校验失败，未提交安装记录','ARK-4001',
       );
     }
 }
@@ -432,22 +467,32 @@ function commit(g, jobs, text, guard) {
   // Steam's original markers remain in place and the same plan can resume.
   atomic(g.file, Buffer.from(text));
 }
+async function finishCleanup(steps) {
+  let complete = true;
+  for (const step of steps) {
+    try { await step(); } catch { complete = false; }
+  }
+  return complete;
+}
 function cleanup(g, jobs) {
-  for (const {d} of jobs) {
+  let failed = false;
+  for (const {d} of jobs) try {
     const p = path.join(g.apps, 'downloading', d.marker);
     const backup = path.join(g.work, 'steam-backup', d.marker);
     if (fs.existsSync(backup) && fs.existsSync(p) && fileHash(p) === fileHash(backup)) fs.unlinkSync(p);
-  }
+  } catch { failed = true; }
   for (const j of jobs)
-    for (const o of j.downloads.values()) {
+    for (const o of j.downloads.values()) try {
       const p = cacheFile(g, j, o);
       if (fs.existsSync(p)) {
         plain(p);
         fs.unlinkSync(p);
       }
-    }
+    } catch { failed = true; }
+  check(!failed,'安装已完成，部分临时缓存保留在游戏库。','ARK-5001');
 }
 module.exports = {
+  space, identityOf, finishCleanup,
   preserveMarkers,
   digest,
   cached,

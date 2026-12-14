@@ -11,11 +11,13 @@ const { version, diagnostic } = require('./diagnostics');
 const network = require('./network');
 const backups = require('./backup');
 const health = require('./mod-health');
+const history = require('./history');
 const { products, localCatalog, enrichCatalog } = require('./catalog');
 const { windowsLanguage, resolveLanguage } = require('./language');
-function create(profile = require('./profile').profile(), locale = windowsLanguage()) {
+function create(profile = require('./profile').profile(), locale = windowsLanguage(), metrics = null) {
   const mode = profile.language();
   const s = {
+    metrics: metrics?.state ?? {enabled:true,total:null,status:'cached'},
     demoCatalog: products,
     backup: { folder: profile.backupFolder(), status: 'idle' },
     trace: [],
@@ -50,7 +52,44 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     log('网络设置已保存 · ' + s.network.label);
   }
   refreshRoute();
-  let g, plan, ctx, inspection;
+  let g, plan, ctx, inspection, selected, preview;
+  const api = { state: s, action, configure, syncMetrics };
+  let nextRead=0, nextSend=0, attempts=0;
+  function syncMetrics() {
+    if(!metrics || s.busy || s.noticeRequired) return;
+    const now=Date.now();
+    if(now>=nextRead) {
+      nextRead=now+15*60000;
+      void metrics.refresh().then(()=>{
+        if(s.metrics.status==='offline')nextRead=Date.now()+60000;
+      });
+    }
+    if(now>=nextSend) {
+      nextSend=now+60000;
+      void metrics.flush().then(ok=>{
+        attempts=ok?0:Math.min(6,attempts+1);
+        nextSend=Date.now()+60000*(2**attempts)+Math.random()*5000;
+      });
+    }
+  }
+  async function manageCache(clean) {
+    s.busy = true;
+    s.history = {status:clean?'cleaning':'checking'};
+    try {
+      const result = clean ? await history.clean(g,preview) : await history.inspect(g);
+      preview = clean ? null : result;
+      const {bytes,removed,skipped,protectedJobs} = result;
+      s.history = {bytes,removed,skipped,protectedJobs,status:clean?'done':'preview'};
+      if (clean) {
+        clearInspection();
+        const free = health.disk(g.root)?.free;
+        if (free != null) s.install.free = free;
+      }
+    } catch {
+      preview = null;
+      s.history = {status:'failed'};
+    } finally { s.busy = false; }
+  }
   async function inspectMods() {
     const job = Symbol();
     inspection = job;
@@ -123,6 +162,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.log.length = Math.min(s.log.length, 80);
   }
   function phase(p, msg) {
+    if ((p === 'auth') !== (s.phase === 'auth')) api.onAuth?.(p === 'auth');
     s.phase = p;
     s.message = msg;
     s.time = Date.now();
@@ -138,8 +178,16 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.qr = null;
     s.authorized = false;
   }
-  function scan() {
+  async function scan(reuseStatus = false) {
     reset();
+    preview = null;
+    s.history = null;
+    s.alert = '';
+    s.prep = {libraries:0,skipped:0};
+    s.choices = [];
+    s.manual = !!selected;
+    s.gameRoot = null;
+    s.picking = false;
     clearInspection();
     s.updateSpace = null;
     refreshRoute();
@@ -150,9 +198,22 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.recovery = false;
     g = null;
     plan = null;
-    s.steam = L.client();
-    g = L.locate();
-    if (!g) return phase('missing', '没有找到 Steam 版 ARK，请检查库目录或在 Steam 中完成安装。');
+    // The folder selection is display-only. update() always rechecks live processes.
+    if (!reuseStatus || typeof s.steam.steam !== 'boolean') s.steam = L.client();
+    try {
+      g = L.locate({selected,report:s.prep});
+    } catch(e) {
+      if (e.code === 'ARK-1004') s.choices = e.choices;
+      throw e;
+    }
+    if (!g) {
+      s.diagnostic = diagnostic('scan',{code:'ARK-1002'});
+      return phase('missing', '没有找到 Steam 版 ARK，请检查库目录或在 Steam 中完成安装。');
+    }
+    s.prep.installed = true;
+    s.prep.depots = g.depots.length;
+    s.prep.pending = g.pending;
+    if (s.prep.skipped) log('已跳过异常的 Steam 游戏库。');
     s.updateSpace = profile.updateSpace(g.build);
     s.catalog = localCatalog(g);
     s.install = {
@@ -165,11 +226,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       depots: g.depots.map((d) => ({ ...d })),
     };
     L.installPath(g.root, true);
+    s.gameRoot = g.root;
     if (!g.pending) {
-      if (g.flags !== 4) return phase('blocked', 'Steam 报告安装状态异常，请先在客户端检查游戏。');
+      if (g.flags !== 4) {
+        s.diagnostic = diagnostic('scan',{code:'ARK-1109'});
+        return phase('blocked','Steam 报告安装状态异常，请先在客户端检查游戏。');
+      }
       return phase('current', '已安装版本与本机 Steam 记录一致。');
     }
-    plan = E.localPlan(g);
+    plan = E.localPlan(g,s.prep);
     s.totals = plan.totals;
     for (const d of s.install.depots) {
       const j = plan.jobs.find((x) => x.d.id === d.id);
@@ -182,9 +247,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       0,
     );
     s.recovery = fs.existsSync(path.join(g.work, 'started.json'));
-    s.totals.cached = E.cacheSize(g, plan.jobs);
-    if (g.free + s.totals.cached < s.totals.reserve)
+    Object.assign(s.totals,await E.space(g,plan,s.recovery));
+    if (g.free < s.totals.needed) {
+      s.diagnostic = diagnostic('scan',{code:'ARK-2001'});
       return phase('blocked', '游戏盘剩余空间不足，请释放空间后重新检测。');
+    }
+    s.prep.space = true;
     phase(
       'ready',
       s.recovery
@@ -250,7 +318,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       const record = E.buildRecord(g, jobs),
         marker = path.join(g.work, 'started.json');
       const checks = layout.manifestChecks(jobs,plan.witnesses);
-      const identity = JSON.stringify(checks.map((j) => [j.d.id, j.d.old, j.d.target, j.sourceHash, j.targetHash]));
+      const identity = E.identityOf(plan);
       if (s.recovery) L.plain(marker);
       check(fs.existsSync(marker) === s.recovery, '上次计划与当前版本不一致，请用 Steam 修复');
       check(
@@ -298,8 +366,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       E.checkIdle(g);
       const free = fs.statfsSync(g.root);
       const before = free.bavail * free.bsize;
-      if (free.bavail * free.bsize + E.cacheSize(g, jobs) < totals.reserve)
-        throw Error('游戏盘剩余空间不足，请释放空间后重新检测。');
+      check(before >= (await E.space(g,plan,s.recovery)).needed,
+        '游戏盘剩余空间不足，请释放空间后重新检测。','ARK-2001');
       phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
       const apps = await net.metadata(client, g);
       E.checkRemote(g, jobs, apps);
@@ -329,7 +397,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       await gate();
       E.preserveMarkers(g, jobs);
       const space = fs.statfsSync(g.root);
-      check(space.bavail * space.bsize >= totals.grow + 2 * 1024 ** 3, '游戏盘空间不足，未开始写入。');
+      check(space.bavail * space.bsize >= (await E.space(g,plan,s.recovery,true)).needed,
+        '游戏盘空间不足，未开始写入。','ARK-2001');
       E.checkIdle(g);
       if (!s.recovery) {
         L.atomic(path.join(g.work, 'appmanifest.backup'), g.text);
@@ -349,6 +418,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       finalGuard = await layout.install(tx,g,E.digest,verifyStep,E.checkIdle);
       phase('commit', '校验通过，正在提交安装记录。请保持程序运行。');
       E.commit(g, jobs, record, { check() { guard.check(); finalGuard?.check(); } });
+      // Only committed transactions count. No network or counter failure can undo the commit.
+      try { metrics?.committed(); nextSend=0; } catch { /* best effort */ }
       await finalGuard?.close();
       finalGuard = null;
       await guard.close();
@@ -363,12 +434,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       s.recovery = false;
       s.depot = null;
-      try {
-        await layout.cleanup(tx,E.digest);
-        E.cleanup(g, jobs);
-        fs.unlinkSync(marker);
-      } catch {
-        log('安装已完成，部分临时缓存保留在游戏库。');
+      const clean = await E.finishCleanup([
+        () => layout.cleanup(tx,E.digest),
+        () => E.cleanup(g,jobs),
+        () => fs.unlinkSync(marker),
+      ]);
+      if (!clean) {
+        s.diagnostic = diagnostic('commit',{code:'ARK-5001'});
+        s.alert = '更新已完成，部分临时文件未清理。请重新检测后查看缓存管理。';
+        log(s.alert);
       }
       phase('finished', '全部变更文件已校验，可重新打开 Steam。');
       const after = health.disk(g.root)?.free;
@@ -399,7 +473,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     } catch (e) {
       const wasWrite = ['patch', 'verify', 'commit'].includes(s.phase);
       s.diagnostic = diagnostic(s.phase, e);
-      if (e.code === 'INSTALL_REDIRECT' && !wasWrite) {
+      if (!wasWrite && (e.code === 'INSTALL_REDIRECT' || s.phase === 'scan' && /^ARK-/.test(s.diagnostic.code) && s.diagnostic.code === e.code)) {
         phase('blocked', e.message);
         return;
       }
@@ -407,9 +481,16 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       phase('error', reason + (wasWrite ? ' 请勿启动游戏。重新检测并恢复，或使用 Steam 修复。' : ''));
     } finally {
       s.busy = false;
+      if(s.phase==='finished' && metrics) syncMetrics();
     }
   }
   function action(key) {
+    if(key==='count-on' || key==='count-off') {
+      check(!s.noticeRequired && (!s.busy || s.phase==='review'),'Counter settings unavailable');
+      metrics?.enable(key==='count-on');
+      s.metrics.enabled=key==='count-on';
+      return;
+    }
     if (key === 'mod-check') {
       check(g && s.install && !s.noticeRequired && !s.busy && !s.checkingMods, 'Diagnostics unavailable');
       void inspectMods();
@@ -463,11 +544,36 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       log('已移除本机保存的助手授权。');
       return;
     }
+    if (key === 'cache-scan' || key === 'cache-clean') {
+      check(g && s.install && !s.noticeRequired && !s.checkingMods && s.phase !== 'finished','Cache unavailable');
+      check(key !== 'cache-clean' || preview?.bytes > 0, 'Preview required');
+      void manageCache(key === 'cache-clean');
+      return;
+    }
+    if (key === 'pick-game' || key === 'use-current' || key === 'auto-game' || /^select-\d{1,5}$/.test(key)) {
+      check(!s.noticeRequired,'请先阅读安全声明');
+      check(key !== 'use-current' || s.gameRoot, 'No selection');
+      const choice = key==='use-current' ? s.gameRoot : key.startsWith('select-') && s.choices?.[Number(key.slice(7))];
+      check(!key.startsWith('select-') || choice,'Invalid selection');
+      void task(async () => {
+        if (key === 'pick-game') { // Native picker only.
+          s.picking = true;
+          let value;
+          try { value = await backups.choose(s.language,true,g?.root); }
+          finally { s.picking = false; }
+          if (!value) return;
+          selected = value;
+        } else selected = choice || undefined;
+        phase('scan','正在检查本机 Steam 库。');
+        await scan(true);
+      });
+      return;
+    }
     if (key === 'scan') {
       phase('scan', '正在检查本机 Steam 库。');
       void task(async () => {
         await delay(50);
-        scan();
+        await scan();
       });
       return;
     }
@@ -477,6 +583,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       plan
     ) {
       check(!s.noticeRequired, '请先阅读安全声明');
+      preview = null;
+      s.history = null;
       clearInspection();
       void task(() =>
         update(
@@ -492,6 +600,6 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
     throw Error('当前状态不支持此操作');
   }
-  return { state: s, action, configure };
+  return api;
 }
 module.exports = { create };

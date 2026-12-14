@@ -1,7 +1,18 @@
-ARK Update Assistant · Windows x64 · v0.7.0
+ARK Update Assistant · Windows x64 · v0.7.1
 https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
+
+Successful update counter
+
+After verification and commit, the assistant sends a random ID to a Cloudflare counter by default to prevent duplicates. It sends no version, account, path or log data. You can disable reporting on the dashboard or before confirming an update. This also clears queued reports. Providers may see your IP address. The dashboard adds a fixed baseline of 127 (182 historical ZIP downloads at an assumed 70%, rounded) to reported updates across all versions, synced hourly from GitHub.
+
+Installation and recovery
+
+Expand Update readiness to inspect each check. Choose game folder offers detected installations first. Use Browse for another folder to open the Windows picker. If multiple copies are found, select an installation or choose the ARK folder under steamapps / common. This choice lasts for one session. Redirected paths and symbolic links remain unsupported.
+ARK-1101 through ARK-1104 indicate missing update data or conflicting targets. Refresh Steam Downloads, wait for preparation, pause and rescan. ARK-2001 indicates insufficient space. Recovery credits already allocated growth and retains a 2 GiB margin.
+Manage cache previews verified chunks from completed updates. Confirm to remove them, then rescan. Recovery data and unknown files are preserved.
+In the console, type R and press Enter to reopen the dashboard, S for status or Q to quit when idle. Shortcuts pause during sign-in.
 
 Language
 The default follows the Windows display language at startup. Chinese locales use Simplified Chinese. Other locales use English. Select English, 简体中文 or System default in the safety notice or the top bar. The choice persists for your Windows user.
@@ -28,5 +39,8 @@ See Network & privacy in the footer. Sync software may upload backups. The assis
 This build uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Download it from the project's GitHub release page and check the ZIP against SHA256SUMS.txt. The app overwrites game files without a full rollback copy. Interruptions may require another download. Save backups can contain private settings. Keep them secure. Sign-in and downloads connect to Steam. Network settings default to your system proxy.
 
 The assistant does not extract Steam client credentials. Windows encrypts optional saved authorization for the current user. Other software running as that user may be able to use it. Forget sign-in deletes the local copy before switching accounts. It does not revoke your Steam session.
+
+This project is still in development, and your experience matters to me. If the assistant helped you, I’d love to hear how your update went. You can also star the project on GitHub.
+Search for QQ group 1137902602 for support and feedback. Use Copy group ID in the assistant. Keep credentials, save files and raw logs private.
 
 Report a problem opens a draft for a public GitHub issue. Review it before submitting. Never include private data.

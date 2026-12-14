@@ -93,8 +93,17 @@ function open(controller) {
     });
   });
 }
+function command(line,state) {
+  if (state.phase === 'auth') return null;
+  const key = line.trim().toLowerCase();
+  if (key === 'q' && !state.busy) return 'quit';
+  return key === 'r' ? 'reopen' : key === 's' ? 'status' : null;
+}
 async function start() {
-  const c = create();
+  const profile = require('./profile').profile();
+  const c = create(profile,undefined,require('./metrics').counter(profile));
+  const timer=setInterval(c.syncMetrics,2500);
+  timer.unref();
   const { server, url } = await open(c);
   server.on('close', () => process.exit(0));
   c.action('scan');
@@ -104,11 +113,32 @@ async function start() {
       : 'ARK Update Assistant  |  Windows x64\nKeep this window open during updates. Do not share the local link.\n') +
       (process.argv.includes('--no-browser') ? url : ''),
   );
-  if (!process.argv.includes('--no-browser'))
-    spawn(system('rundll32'), ['url.dll,FileProtocolHandler', url], {
+  const reopen = () => spawn(system('rundll32'), ['url.dll,FileProtocolHandler', url], {
       windowsHide: true,
       stdio: 'ignore',
     }).unref();
+  if (!process.argv.includes('--no-browser')) reopen();
+  if (process.stdin.isTTY && process.stdout.isTTY) {
+    console.log(c.state.language === 'zh'
+      ? '输入字母并回车  [R] 打开面板  [S] 任务状态  [Q] 空闲时退出  ·  登录时暂停快捷键'
+      : 'Press Enter after [R] Reopen  [S] Status  [Q] Quit when idle  ·  Disabled during sign-in');
+    const handle = data => {
+      const cmd = command(data.toString(),c.state);
+      if (cmd === 'reopen') reopen();
+      if (cmd === 'quit') server.close();
+      if (cmd === 'status') console.log(c.state.phase, c.state.paused ? '||' : '',
+        require('../web/i18n').translate(c.state.message,c.state.language));
+    };
+    // Only the password prompt owns stdin while authorizing.
+    c.onAuth = active => {
+      if (active) { process.stdin.off('data',handle); process.stdin.pause(); }
+      else if (!process.stdin.listeners('data').includes(handle)) {
+        process.stdin.on('data',handle);
+        process.stdin.resume();
+      }
+    };
+    c.onAuth(false);
+  }
   process.on('SIGINT', () => {
     if (!c.state.busy) server.close();
     else console.log(c.state.language === 'zh' ? '更新进行中，请在本机页面操作。' : 'Update in progress. Use the local dashboard.');
@@ -119,4 +149,4 @@ if (sea.isSea() || require.main === module)
     console.error('无法启动本机界面。 / Local dashboard could not start.');
     process.exitCode = 1;
   });
-module.exports = { open };
+module.exports = { open, command };

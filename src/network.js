@@ -108,7 +108,7 @@ function describe(config) {
     return '代理不可用，请检查网络设置';
   }
 }
-function activate(route, pac = pacFor) {
+function activate(route, pac = pacFor, useGlobal = true) {
   const previous = https.globalAgent;
   const destinations = new Map(),
     agents = new Map();
@@ -142,7 +142,7 @@ function activate(route, pac = pacFor) {
   };
   // steam-user's CDN path calls https.request without an explicit agent.
   // One update at a time runs in this standalone process. Restore on every exit.
-  https.globalAgent = agent;
+  if (useGlobal) https.globalAgent = agent;
   return {
     agent,
     close() {

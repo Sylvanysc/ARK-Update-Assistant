@@ -201,21 +201,150 @@ function networkSettings() {
   });
 }
 $('network').onclick = networkSettings;
-function feedback() {
-  modal('feedback', '反馈问题');
+let expanded = false, lastScan = '', lastHistory = '', lastChoices = '';
+function checks(s) {
+  const a = s.prep || {};
+  const steps = [['Steam 游戏库',a.libraries>0],['游戏安装',!!a.installed],['已安装内容库',a.depots>0]];
+  if (a.pending) steps.push(['目标版本',!!a.target],['差分文件',!!a.delta],
+    ['内容清单',!!a.manifests],['磁盘空间',!!a.space]);
+  return steps;
+}
+function paintPrep(s) {
+  $('prep').hidden = !!sim;
+  if (sim) return;
+  const key = [s.phase,s.diagnostic?.code,s.manual].join('/');
+  if (key !== lastScan) {
+    expanded = ['blocked','missing','error'].includes(s.phase);
+    lastScan = key;
+  }
+  const list = checks(s);
+  text('prepToggle',tr('更新准备')+'   '+list.filter(row=>row[1]).length+' / '+list.length+(expanded?'  ▴':'  ▾'));
+  $('prepToggle').setAttribute('aria-expanded',String(expanded));
+  $('checks').hidden = !expanded;
+  const first = list.findIndex(row=>!row[1]);
+  $('checks').replaceChildren(...list.map(([label,ok],i)=>element('span',
+    (ok?'✓  ':i===first?'◷  ':'○  ')+tr(label),ok?'pass':i===first?'pending':'')));
+  if (s.prep?.skipped) $('checks').append(element('span',tr('跳过异常库')+' '+s.prep.skipped,'pending'));
+  if (s.manual) $('checks').append(element('span','已手动选择，仅本次运行有效'));
+  $('pickGame').disabled = $('autoGame').disabled = !!s.busy;
+  text('pickGame',s.picking?'请在 Windows 中选择…':'选择游戏目录');
+  $('autoGame').hidden = !s.manual;
+  $('history').disabled = !s.install || s.busy || s.checkingMods || s.phase==='finished';
+  const choiceKey = JSON.stringify([s.choices,s.busy]);
+  if (lastChoices!==choiceKey) {
+    lastChoices=choiceKey;
+    $('choices').replaceChildren(...(s.choices||[]).map((root,i)=>{
+      const b=element('button',root);
+      b.disabled=!!s.busy;
+      b.onclick=()=>send('select-'+i);
+      return b;
+    }));
+  }
+  if (dialog==='history') showHistory(s.history);
+}
+$('prepToggle').onclick=()=>{expanded=!expanded;paintPrep(actual);};
+async function selectGame(key) {
+  close();
+  $('pickGame').disabled=true;
+  text('pickGame',key==='pick-game'?'请在 Windows 中选择…':'正在检查…');
+  await send(key);
+  // Keep the UI responsive on return from the native dialog.
+  for (let i=0; i<100 && !closed && actual?.picking; i++) {
+    await new Promise(resolve=>setTimeout(resolve,i<20?180:450));
+    await poll();
+  }
+}
+$('pickGame').onclick=()=>{
+  modal('picker','选择游戏目录');
+  const roots=actual.gameRoot?[actual.gameRoot]:actual.choices||[];
+  if(roots.length) {
+    note('直接选择已识别的安装，或浏览其他文件夹。');
+    roots.forEach((root,i)=>{
+      const option=button(root,()=>selectGame(actual.gameRoot?'use-current':'select-'+i));
+      option.classList.add('gameChoice');
+    });
+  } else note('请选择 steamapps 下 common 中的 ARK 游戏文件夹。');
+  button('浏览其他文件夹…',()=>selectGame('pick-game'));
+};
+$('autoGame').onclick=()=>send('auto-game');
+$('history').onclick=async()=>{
+  lastHistory='';
+  modal('history','缓存管理');
+  note('正在核对历史缓存…');
+  await send('cache-scan');
+};
+function showHistory(h) {
+  if(!h || lastHistory===JSON.stringify(h)) return;
+  lastHistory=JSON.stringify(h);
+  modal('history','缓存管理');
+  if (h.status==='checking') return note('正在核对历史缓存…');
+  if (h.status==='cleaning') return note('正在清理已确认的缓存…');
+  if (h.status==='failed') return note('缓存操作未完成。请确认没有其他更新任务，重新检测后再试。');
+  note('仅清理已完成更新且校验通过的历史数据块。保留当前补丁、恢复数据、备份和未知文件。');
+  const done=h.status==='done';
+  $('content').append(element('pre',[
+    tr(done?'已释放':'预计可释放')+'  '+bytes(done?h.removed:h.bytes),
+    tr('受保护的任务')+'  '+h.protectedJobs,tr('跳过的异常项')+'  '+h.skipped
+  ].join('\n'),'summary'));
+  if (!done && h.bytes>0) button('确认清理',()=>send('cache-clean'));
+  else button('知道了',close);
+}
+function bindQQ(line) {
+  const button = line.querySelector('.copyQQ');
+  const number = line.querySelector('strong');
+  let timer;
+  button.onclick = async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(number.textContent);
+      button.textContent = tr('已复制');
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(number);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = tr('请手动复制');
+    }
+    timer = setTimeout(()=>{button.textContent=tr('复制群号');},2500);
+  };
+}
+const groupLine = document.querySelector('#support .qqLine');
+bindQQ(groupLine);
+function feedback(experience = false) {
+  const success = actual?.phase === 'finished' && !actual?.diagnostic;
+  const sharing = experience || success;
+  modal('feedback',sharing?'分享使用体验':'反馈问题');
+  const group = groupLine.cloneNode(true);
+  group.querySelector('.copyQQ').textContent = tr('复制群号');
+  bindQQ(group);
+  $('content').append(group);
+  if (sharing) note('项目还在开发阶段，你的体验对我很重要。欢迎在群里聊聊，或通过 GitHub 留言。');
+  note('请勿在群聊或公开反馈中分享账号、验证码、二维码、路径或原始日志。');
   const info = actual?.diagnostic;
   const stage = tr(info?.stage || titles[actual?.phase] || '界面或启动');
   const code = info?.code || tr('无错误码');
   const version = actual?.version || tr('未知');
-  const summary = [tr('助手版本') + '  ' + version, tr('发生阶段') + '  ' + stage, tr('错误代码') + '  ' + code].join('\n');
+  const count = n=>Number.isSafeInteger(n)?n:'—';
+  const summary = sharing ? tr('助手版本')+'  '+version : [
+    tr('助手版本')+'  '+version, tr('发生阶段')+'  '+stage, tr('错误代码')+'  '+code,
+    'Windows x64',tr('游戏库数量')+'  '+count(actual.prep?.libraries),
+    tr('跳过异常库')+'  '+count(actual.prep?.skipped),
+    tr('已安装内容库')+'  '+count(actual.install?.depots?.length),
+    tr('恢复模式')+'  '+(actual.recovery?'ON':'OFF'),
+    tr('网络设置')+'  '+(['manual','direct','system'].includes(actual.network?.mode)?actual.network.mode:'—'),
+    ...checks(actual).map(([name,ok])=>(ok?'✓  ':'○  ')+tr(name))
+  ].join('\n');
   note('将前往公开的 GitHub Issues。下列信息会预填到草稿中，提交前仍可编辑。');
   $('content').append(element('pre', summary, 'summary'));
-  note('请补充复现步骤。不要上传原始日志、路径、账号、密码、验证码、二维码或控制台链接。');
+  if (!sharing) note('请补充复现步骤。不要上传原始日志、路径、账号、密码、验证码、二维码或控制台链接。');
   const dest = new URL('https://github.com/Sylvanysc/ARK-Update-Assistant/issues/new');
-  dest.searchParams.set('title', tr('[反馈]') + ' ' + stage + ' · ' + code);
+  dest.searchParams.set('title',sharing
+    ? tr(success?'[更新成功]':'[使用体验]')+' v'+version
+    : tr('[反馈]') + ' ' + stage + ' · ' + code);
   dest.searchParams.set(
     'body',
-    summary +
+    sharing ? summary+'\n\n'+tr('这次更新顺利吗？有哪些地方值得改进？')+'\n\n' : summary +
       tr('\n\n### 操作步骤\n\n### 实际现象与预期结果\n\n<!-- 公开反馈前请删除账号、凭据、本机路径等隐私信息。 -->'),
   );
   const link = element('a', '前往 GitHub 填写反馈 ↗', 'issueLink');
@@ -224,7 +353,8 @@ function feedback() {
   link.rel = 'noopener noreferrer';
   $('content').append(link);
 }
-$('feedback').onclick = $('reportError').onclick = feedback;
+$('feedback').onclick = $('reportError').onclick = () => feedback();
+$('shareThoughts').onclick = () => feedback(true);
 const demoChannel = new BroadcastChannel('ark-demo-progress');
 function broadcastDemo() {
   if (!sim) return;
@@ -248,6 +378,50 @@ const backupErrors = {
   preference: '副本已校验，但未能记住文件夹。',
   failed: '备份未完成。请检查文件夹权限和剩余空间后重试。',
 };
+let savingCount=false;
+async function changeCount(input) {
+  if(savingCount || sim) return;
+  const enabled=input.checked;
+  savingCount=true;
+  if($('confirmUpdate')) $('confirmUpdate').disabled=true;
+  input.disabled=true;
+  try {
+    const result=await request(enabled?'count-on':'count-off');
+    actual=result;
+  } catch {
+    window.alert(tr('无法保存统计设置，请重新尝试。'));
+  } finally {
+    savingCount=false;
+    paint(sim || actual);
+  }
+}
+$('shareCount').onchange=()=>changeCount($('shareCount'));
+// Fixed once at 182 ZIP downloads. GitHub success.json and cached totals hold only reports.
+const historicalBase = Math.round(182 * 0.70);
+const countDescription='助手从 GitHub 读取成功上报次数。默认在更新成功后向 Cloudflare 计数服务发送一个随机编号用于去重，不发送账号、版本、路径或日志。服务商可能看到来源 IP。可在首页或确认更新前关闭上报。';
+$('countInfo').onclick=()=>{
+  modal('metrics','成功更新统计');
+  note(countDescription);
+  note('统计开启前的 182 次 ZIP 下载按 70% 折算为 127 次，基数固定。此后只加通过校验并提交安装记录的成功上报。重复下载和多次更新都可能计入，不能据此计算用户数或成功率。');
+  note('GitHub 每小时同步一次，显示可能延迟。离线时最多保留待发送记录 7 天，关闭上报会清空队列。服务端仅保留编号摘要约 30 天，不公开明细。');
+  button('知道了',close);
+};
+function paintCount(s) {
+  $('successStats').hidden=!!sim;
+  if(sim) return;
+  const m=s.metrics || {};
+  const has=Number.isSafeInteger(m.total) && m.total>=0 && Number.isSafeInteger(m.total+historicalBase);
+  text('successTotal',has?(historicalBase+m.total).toLocaleString(language==='zh'?'zh-CN':'en-US'):'—');
+  const syncNote = has ? (m.status==='online'?'':'上次同步结果') :
+    m.status==='loading'?'正在同步 GitHub…':'暂未同步';
+  text('successSource',syncNote);
+  $('successSource').hidden=!syncNote;
+  for(const input of [$('shareCount'),$('reviewCount')]) {
+    if(!input) continue;
+    if(!savingCount)input.checked=!!m.enabled;
+    input.disabled=savingCount || !!s.noticeRequired || (s.busy && s.phase!=='review');
+  }
+}
 let reviewShown = false;
 function showBackup(review) {
   modal(review ? 'review' : 'backup', review ? '更新前备份' : '备份存档');
@@ -277,6 +451,16 @@ function showBackup(review) {
   status.setAttribute('role', 'status');
   content.append(status);
   if (review) {
+    if(!sim) {
+      const row=element('label','','reviewCountRow');
+      const input=element('input','');
+      input.type='checkbox';
+      input.id='reviewCount';
+      input.checked=!!actual.metrics?.enabled;
+      input.onchange=()=>changeCount(input);
+      row.append(input,document.createTextNode(tr('更新成功后自动发送一次随机编号给 Cloudflare 计数服务，不包含账号和版本。')));
+      content.append(row);
+    }
     const totals = (sim || actual).totals;
     if (totals && (totals.added || totals.removed || totals.renamed))
       note([tr('新增')+' '+totals.added,tr('移除')+' '+totals.removed,tr('重命名')+' '+totals.renamed].join('  ·  '));
@@ -307,7 +491,7 @@ function refreshBackup(s) {
     if (ok || lock) skip.checked = false;
     skip.disabled = lock || ok;
     skip.parentElement.hidden = ok;
-    $('confirmUpdate').disabled = lock || (!ok && !skip.checked);
+    $('confirmUpdate').disabled = savingCount || lock || (!ok && !skip.checked);
     $('cancelReview').disabled = lock;
   }
   $('pickFolder').disabled = lock || !!sim || !!skip?.checked;
@@ -477,6 +661,17 @@ function paint(s) {
     p = s.phase,
     d = s.done || {},
     items = g?.depots || [];
+  const support = $('support');
+  const complete = !sim && p === 'finished';
+  if (support.classList.contains('complete') !== complete) {
+    support.classList.toggle('complete',complete);
+    const anchor = complete ? $('prep') : document.querySelector('footer');
+    anchor.before(support);
+  }
+  text('supportTitle',complete?'更新完成，感谢你试用助手！':'和我聊聊这次更新');
+  $('shareThoughts').disabled=!!sim;
+  paintCount(s);
+  paintPrep(s);
   $('banner').hidden = !sim;
   if (sim) broadcastDemo();
   const saving = ['choosing', 'copying'].includes(s.backup?.status);
@@ -491,7 +686,7 @@ function paint(s) {
   $('network').disabled = !!sim || s.busy;
   text('network', sim ? '网络 · 演示' : tr(s.network?.label || '网络设置') + ' ⚙');
   $('failure').hidden =
-    !!sim || !['blocked', 'error', 'missing'].includes(p) || s.diagnostic?.code === 'CANCELLED';
+    !!sim || (!['blocked', 'error', 'missing'].includes(p) && s.diagnostic?.code!=='ARK-5001') || s.diagnostic?.code === 'CANCELLED';
   text('fault', s.diagnostic ? tr(s.diagnostic.stage) + ' · ' + s.diagnostic.code : titles[p]);
   $('demo').disabled = s.busy && !sim;
   text('demo', sim ? '退出演示' : '体验演示');
@@ -499,7 +694,7 @@ function paint(s) {
   const redirect = p === 'blocked' && s.diagnostic?.code === 'INSTALL_REDIRECT';
   text('title', redirect ? '不支持重定向安装路径' :
     s.paused ? '下载已暂停' : s.recovery && p === 'ready' ? '继续未完成的更新' : titles[p]);
-  text('message', s.message);
+  text('message', s.diagnostic?.code==='ARK-1099'?'无法完成扫描，请重新检测或选择游戏目录。仍然失败时，请在反馈中补充操作步骤。':s.message);
   text('version', g ? tr('版本') + ' ' + tr(g.build) + (g.build !== g.target ? ' → ' + tr(g.target) : '') : '版本未知');
   text(
     'steam',
@@ -617,8 +812,8 @@ function paint(s) {
   text('free', g ? (g.free / GiB).toFixed(1) : '—');
   text('used', bytes(g?.size));
   text('drive', g ? g.volume.slice(0, 2).toUpperCase() + ' ' + tr('盘') : '未知');
-  text('cache', bytes(t?.cache));
-  text('reserve', bytes(t?.reserve));
+  text('cache', bytes(t?.cache == null ? null : Math.max(0,t.cache-(t.cached||0))));
+  text('reserve', bytes(t?.needed ?? t?.reserve));
   $('arc').setAttribute(
     'stroke-dasharray',
     (g ? Math.min(100, (100 * g.free) / (g.capacity || g.size + g.free)) : 0) + ' 100',
@@ -626,7 +821,8 @@ function paint(s) {
   text(
     'spaceHint',
     t
-      ? tr('估算含文件增长及 2 GiB 余量。已缓存') + ' ' + bytes(t.cached || 0) + (language === 'en' ? '.' : '。')
+      ? tr('估算含文件增长及 2 GiB 余量。已缓存') + ' ' + bytes(t.cached || 0) +
+        (t.allocated ? ' · '+tr('已抵扣写入空间')+' '+bytes(t.allocated) : '') + (language === 'en' ? '.' : '。')
       : '检测到补丁清单后，自动估算临时空间。',
   );
   const layoutChanges = !!(t?.added || t?.removed || t?.renamed);
@@ -1028,8 +1224,9 @@ $('privacy').onclick = () => {
   modal('privacy', '网络与隐私');
   note('本机面板只监听 127.0.0.1。请勿分享面板链接、二维码、验证码或授权文件。');
   note('登录与更新会连接 Steam 和内容服务器，发送授权请求、内容库与版本编号、所需数据块的哈希。代理可能看到目标主机。');
+  note(countDescription);
   note('记住登录使用 Windows 当前用户加密。能以该用户运行的程序仍可能读取授权。忘记登录只删除本机副本。');
-  note('助手不自动上传存档或模组报告。备份到同步文件夹时，其他软件可能上传副本。打开 GitHub 反馈链接会发送链接内的版本、阶段及错误码，请先检查。');
+  note('助手不自动上传存档或模组报告。备份到同步文件夹时，其他软件可能上传副本。打开 GitHub 反馈链接会发送预览中的诊断摘要，请先检查。');
   button('知道了', close);
 };
 $('help').onclick = () => {

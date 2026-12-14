@@ -115,7 +115,8 @@ function manifestChecks(jobs, witnesses = []) {
   return [...jobs, ...jobs.filter(j=>j.layout?.some(r=>r.from))
     .map(j=>({d:{...j.d,target:j.d.old},targetHash:j.sourceHash})), ...witnesses];
 }
-async function prepare(g,jobs,identity,recover,digest,oldStep,gate) {
+async function prepare(g,jobs,identity,recover,digest,oldStep,gate,inspectOnly=false) {
+  check(!inspectOnly || recover,invalid);
   const entries = preflight(g,jobs,recover);
   if (!entries.length) return null;
   const log = path.join(g.work,'layout.json');
@@ -140,6 +141,7 @@ async function prepare(g,jobs,identity,recover,digest,oldStep,gate) {
     }
     e.id = record.ids[i];
     const current = locate(e);
+    if (inspectOnly) continue;
     if (e.from) await validate(current,e,digest,async n=>{
       if (!recover) oldStep(n,e.j.d,e.r.from);
       await gate();
@@ -148,6 +150,16 @@ async function prepare(g,jobs,identity,recover,digest,oldStep,gate) {
   }
   if (!recover) atomic(log,JSON.stringify(record));
   return {entries,dir,log,record};
+}
+async function allocated(g,jobs,identity) {
+  const tx = await prepare(g,jobs,identity,true,null,null,async()=>{},true);
+  let bytes = 0;
+  for (const e of tx?.entries || []) {
+    if (e.from) continue;
+    const st = plain(locate(e));
+    if (st.size === e.r.size) bytes += Math.min(e.r.size, (st.blocks || 0) * 512);
+  }
+  return bytes;
 }
 async function stage(tx,g,cached,digest,step) {
   if (!tx) return;
@@ -239,4 +251,4 @@ async function cleanup(tx,digest) {
   plain(tx.log);
   fs.unlinkSync(tx.log);
 }
-module.exports={classify,ownership,preflight,manifestChecks,prepare,stage,install,cleanup};
+module.exports={allocated,classify,ownership,preflight,manifestChecks,prepare,stage,install,cleanup};
