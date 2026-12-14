@@ -1,0 +1,7 @@
+{
+  "asOf": "2026-12-14T07:13:13Z",
+  "zipDownloads": 182,
+  "assumedPercent": 70,
+  "baseline": 127,
+  "note": "Fixed baseline from historical ZIP downloads. Display total = baseline + success.json.total. Only success.json counts reported updates."
+}
