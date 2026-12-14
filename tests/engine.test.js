@@ -116,7 +116,7 @@ test('reject unsafe paths, missing blocks and deletes', () => {
   ]) {
     assert.throws(() => L.confined(process.cwd(), s), s);
   }
-  assert.throws(() => E.makeJob(d, manifest('A'), { files: [] }));
+  assert.equal(E.makeJob(d, manifest('A'), { files: [] }).counts.removed, 1);
   const m = manifest('abc');
   m.files[0].chunks[0].offset = 1;
   assert.throws(() => E.makeJob(d, manifest('biz'), m));

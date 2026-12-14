@@ -139,12 +139,18 @@ function confined(root, rel) {
   check(path.relative(root, file).split(path.sep)[0] !== '..', '文件超出安装目录');
   return file;
 }
-function plain(p, isDir = false) {
+function installPath(p, isDir = false) {
+  return plain(p, isDir, true);
+}
+function plain(p, isDir = false, gamePath = false) {
   const a = fs.lstatSync(p);
+  const redirected = a.isSymbolicLink() ||
+    fs.realpathSync.native(p).toLowerCase() !== path.resolve(p).toLowerCase();
+  if (gamePath && redirected) {
+    throw Object.assign(Error('检测到 ARK 安装路径存在链接或重定向，助手已停止更新。请在 Steam「设置 → 存储空间」中选中 ARK，点击「移动」，移到未重定向的游戏库后重新检测。'), { code: 'INSTALL_REDIRECT' });
+  }
   check(
-    !a.isSymbolicLink() &&
-      (isDir ? a.isDirectory() : a.isFile() && a.nlink === 1) &&
-      fs.realpathSync.native(p).toLowerCase() === path.resolve(p).toLowerCase(),
+    !redirected && (isDir ? a.isDirectory() : a.isFile() && a.nlink === 1),
     '遇到链接、重定向或非普通文件，已停止',
   );
   return a;
@@ -174,6 +180,7 @@ module.exports = {
   parse,
   locate,
   confined,
+  installPath,
   plain,
   folder,
   atomic,

@@ -80,6 +80,7 @@ test('password method supports email, device and out-of-band Steam Guard without
     const a = mock(types);
     assert.equal(await a.run(), 'mock-grant');
     assert(a.session.closed && !a.ctx.cancelLogin);
+    assert.equal(a.session.refreshToken, null);
     assert(!/private-fixture|example|TEST1|mock-grant/.test(JSON.stringify(a.notes)));
     assert.equal(
       a.data.length,

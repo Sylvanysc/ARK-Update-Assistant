@@ -15,6 +15,7 @@ const stages = {
   missing: '查找游戏',
 };
 const systemCodes = [
+  'INSTALL_REDIRECT',
   'ENOSPC',
   'EACCES',
   'EPERM',

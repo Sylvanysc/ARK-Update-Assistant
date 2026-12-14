@@ -1,13 +1,29 @@
 // Based on Swintec/steam-inplace-patcher (ISC). See LICENSE and README.md.
 const fs = require('fs');
-const path = require('path');
+require('./quiet');
 const ContentManifest = require('steam-user/components/content_manifest.js');
 
 const DIR_FLAG = 64;
+const LIMIT = 128 * 1024 ** 2;
+const budgetError = '更新计划超过调度内存预算，请使用 Steam 更新。';
+function fingerprint(m) {
+  const h = require('node:crypto').createHash('sha256');
+  const line = (...args) => h.update(JSON.stringify(args) + '\n');
+  line(Number(m.depot_id), String(m.gid_manifest));
+  const sorted = [...m.files].sort((a,b) => a.filename < b.filename ? -1 : a.filename > b.filename ? 1 : 0);
+  for (const f of sorted) {
+    line(f.filename, f.size, f.flags || 0, f.linktarget || '', f.sha_content || '', f.chunks.length);
+    for (const c of f.chunks) line(c.offset, c.cb_original, c.cb_compressed, c.sha);
+  }
+  return h.digest('hex');
+}
 
 function loadManifest(file) {
-  const m = ContentManifest.parse(fs.readFileSync(file));
-  if (m.filenames_encrypted) throw new Error(`${file}: filenames are encrypted`);
+  if (fs.statSync(file).size > 128 * 1024 ** 2) throw Error(budgetError);
+  return normalize(ContentManifest.parse(fs.readFileSync(file)));
+}
+function normalize(m) {
+  if (m.filenames_encrypted) throw new Error('本机清单已加密，请使用 Steam 更新');
   for (const f of m.files) {
     f.filename = f.filename.replace(/\//g, '\\');
     f.size = Number(f.size);
@@ -76,13 +92,15 @@ function buildPlan(oldM, newM) {
 // Where moves form a cycle, one of them is read into the stash first, which breaks the cycle.
 // Returns steps: {op, stash: true} = read the move's source into the stash now;
 //                {op} = write op (move: from its source or, if stashed, from the stash; download: from the stash).
-function schedule(plan) {
+function schedule(plan, limit = LIMIT) {
+  let edges = 0, live = 0, peak = 0;
   const ops = [];
   for (const f of plan.files) {
     for (const op of f.ops) {
       if (op.type === 'keep') continue;
       op.file = f.filename.toLowerCase();
       op.id = ops.length;
+      if (ops.length >= 750000) throw Error(budgetError);
       ops.push(op);
     }
   }
@@ -117,6 +135,7 @@ function schedule(plan) {
     for (let i = a; i < list.length && list[i].src.offset < hi; i++) {
       const r = list[i];
       if (r === w || r.src.offset + r.src.len <= w.offset) continue;
+      if (++edges > 4000000) throw Error(budgetError);
       blocks[r.id].push(w.id);
       blockedBy[w.id]++;
     }
@@ -147,6 +166,7 @@ function schedule(plan) {
       if (done[id]) continue;
       done[id] = 1;
       finished++;
+      if (stashed[id]) live -= ops[id].len;
       steps.push({ op: ops[id] });
       markRead(id);
       continue;
@@ -158,11 +178,14 @@ function schedule(plan) {
     const id = order[cursor];
     stashed[id] = 1;
     stashBytes += ops[id].len;
+    live += ops[id].len;
+    peak = Math.max(peak, live);
+    if (peak > limit) throw Error(budgetError);
     steps.push({ op: ops[id], stash: true });
     markRead(id);
   }
   for (const s of steps) if (!s.stash && stashed[s.op.id]) s.fromStash = true;
-  return { steps, stashBytes, ops };
+  return { steps, stashBytes, peak, ops };
 }
 
-module.exports = { loadManifest, buildPlan, schedule };
+module.exports = { fingerprint, normalize, loadManifest, buildPlan, schedule };

@@ -6,6 +6,7 @@ const L = require('./local'),
   E = require('./engine'),
   net = require('./connection');
 const { check } = L;
+const layout = require('./layout');
 const { version, diagnostic } = require('./diagnostics');
 const network = require('./network');
 const backups = require('./backup');
@@ -163,6 +164,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       free: g.free,
       depots: g.depots.map((d) => ({ ...d })),
     };
+    L.installPath(g.root, true);
     if (!g.pending) {
       if (g.flags !== 4) return phase('blocked', 'Steam 报告安装状态异常，请先在客户端检查游戏。');
       return phase('current', '已安装版本与本机 Steam 记录一致。');
@@ -171,10 +173,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.totals = plan.totals;
     for (const d of s.install.depots) {
       const j = plan.jobs.find((x) => x.d.id === d.id);
-      if (j?.plan.files.length) Object.assign(d, { counts: j.counts, files: j.plan.files.length });
+      if (j && (j.plan.files.length || j.layout?.length))
+        Object.assign(d, { counts: j.counts, files: j.plan.files.length + (j.layout?.length || 0) });
     }
     s.totals.old = plan.jobs.reduce(
-      (sum, j) => sum + j.plan.files.reduce((n, f) => n + f.oldSize, 0),
+      (sum, j) => sum + j.plan.files.reduce((n, f) => n + f.oldSize, 0) +
+        (j.layout || []).reduce((n,r)=>n+(r.from ? r.size : 0),0),
       0,
     );
     s.recovery = fs.existsSync(path.join(g.work, 'started.json'));
@@ -224,7 +228,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
     E.checkIdle(g);
     L.folder(g.work);
-    const lock = path.join(g.work, 'instance');
+    const lock = path.join(path.dirname(g.work), 'update.instance');
     if (fs.existsSync(lock)) {
       L.plain(lock);
       const pid = Number(fs.readFileSync(lock, 'utf8'));
@@ -240,11 +244,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       fs.unlinkSync(lock);
     }
     fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    let guard, finalGuard;
     ctx = { cancel: false, paused: false, get language() { return s.language; } };
     try {
       const record = E.buildRecord(g, jobs),
         marker = path.join(g.work, 'started.json');
-      const identity = JSON.stringify(jobs.map((j) => [j.d.id, j.d.old, j.d.target]));
+      const checks = layout.manifestChecks(jobs,plan.witnesses);
+      const identity = JSON.stringify(checks.map((j) => [j.d.id, j.d.old, j.d.target, j.sourceHash, j.targetHash]));
+      if (s.recovery) L.plain(marker);
+      check(fs.existsSync(marker) === s.recovery, '上次计划与当前版本不一致，请用 Steam 修复');
       check(
         !s.recovery || fs.readFileSync(marker, 'utf8') === identity,
         '上次计划与当前版本不一致，请用 Steam 修复',
@@ -295,6 +303,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
       const apps = await net.metadata(client, g);
       E.checkRemote(g, jobs, apps);
+      await net.verifyManifests(client, checks, gate);
       s.catalog = await enrichCatalog(s.catalog, g.depots, apps, client);
       const fetch = net.downloader(client, { report: log });
       await gate();
@@ -302,9 +311,13 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       await E.prefetch(g, jobs, fetch, counter('download'), gate);
       await gate();
       s.depot = null;
+      E.checkIdle(g);
+      E.validateSource(g, jobs, s.recovery);
+      guard = await E.guardFiles(g, jobs);
+      E.validateSource(g, jobs, s.recovery);
+      if (!s.recovery) phase('old', '在写入之前核对原文件，可能需要几分钟。');
+      const next = counter('old');
       if (!s.recovery) {
-        phase('old', '在写入之前核对原文件，可能需要几分钟。');
-        const next = counter('old');
         await E.verifyOld(g, jobs, async (n, d, file) => {
           next(n, d, file);
           await gate();
@@ -312,22 +325,34 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       await gate();
       E.checkIdle(g);
+      const tx = await layout.prepare(g,jobs,identity,s.recovery,E.digest,next,gate);
+      await gate();
+      E.preserveMarkers(g, jobs);
       const space = fs.statfsSync(g.root);
       check(space.bavail * space.bsize >= totals.grow + 2 * 1024 ** 3, '游戏盘空间不足，未开始写入。');
+      E.checkIdle(g);
       if (!s.recovery) {
         L.atomic(path.join(g.work, 'appmanifest.backup'), g.text);
         L.atomic(marker, identity);
       }
+      guard.check();
       phase('patch', '正在原地写入，请勿退出、关机或启动 Steam。');
       const progress = counter('patch');
+      await layout.stage(tx,g,E.cached,E.digest,progress);
       for (const job of jobs) {
         E.checkIdle(g);
-        await E.writeJob(g, job, fetch, progress, s.recovery);
+        await E.writeJob(g, job, fetch, progress, s.recovery, guard);
       }
       phase('verify', '正在逐文件核对新版本哈希，请保持程序运行。');
-      await E.verifyNew(g, jobs, counter('verify'));
+      const verifyStep = counter('verify');
+      await E.verifyNew(g, jobs, verifyStep);
+      finalGuard = await layout.install(tx,g,E.digest,verifyStep,E.checkIdle);
       phase('commit', '校验通过，正在提交安装记录。请保持程序运行。');
-      E.commit(g, jobs, record);
+      E.commit(g, jobs, record, { check() { guard.check(); finalGuard?.check(); } });
+      await finalGuard?.close();
+      finalGuard = null;
+      await guard.close();
+      guard = null;
       s.install.build = g.target;
       for (const item of s.install.depots) {
         const job = jobs.find((j) => j.d.id === item.id);
@@ -338,13 +363,14 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       s.recovery = false;
       s.depot = null;
-      phase('finished', '全部变更文件已校验，可重新打开 Steam。');
       try {
+        await layout.cleanup(tx,E.digest);
         E.cleanup(g, jobs);
         fs.unlinkSync(marker);
       } catch {
         log('安装已完成，部分临时缓存保留在游戏库。');
       }
+      phase('finished', '全部变更文件已校验，可重新打开 Steam。');
       const after = health.disk(g.root)?.free;
       if (after != null) {
         s.install.free = after;
@@ -355,11 +381,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       s.paused = false;
       s.qr = null;
       s.authorized = false;
-      net.logout(ctx);
-      ctx.network?.close();
-      s.saved = profile.saved();
-      ctx = null;
-      fs.unlinkSync(lock);
+      try {
+        net.logout(ctx);
+        ctx.network?.close();
+        s.saved = profile.saved();
+      } finally {
+        ctx = null;
+        try { await Promise.all([guard?.close(), finalGuard?.close()]); }
+        finally { fs.unlinkSync(lock); }
+      }
     }
   }
   async function task(fn) {
@@ -369,6 +399,10 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     } catch (e) {
       const wasWrite = ['patch', 'verify', 'commit'].includes(s.phase);
       s.diagnostic = diagnostic(s.phase, e);
+      if (e.code === 'INSTALL_REDIRECT' && !wasWrite) {
+        phase('blocked', e.message);
+        return;
+      }
       const reason = net.friendly(e, s.phase);
       phase('error', reason + (wasWrite ? ' 请勿启动游戏。重新检测并恢复，或使用 Steam 修复。' : ''));
     } finally {

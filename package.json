@@ -1,16 +1,17 @@
 {
   "name": "ark-update-assistant",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "private": true,
   "description": "Local Windows update assistant for ARK: Survival Ascended",
   "author": "Sylvanysc",
   "license": "ISC",
   "engines": {
-    "node": "24.x"
+    "node": "24.24.0"
   },
   "scripts": {
     "start": "node src/main.js",
     "test": "node tests/schedule.js && node tests/crypto.js && node --test tests/*.test.js",
+    "audit:deps": "npm audit --ignore-scripts --audit-level=moderate --registry=https://registry.npmjs.org",
     "build": "node tools/build.js"
   },
   "dependencies": {

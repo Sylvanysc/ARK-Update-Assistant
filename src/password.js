@@ -1,4 +1,5 @@
 'use strict';
+require('./quiet');
 const { createInterface } = require('node:readline');
 const { Writable } = require('node:stream');
 const { LoginSession, EAuthTokenPlatformType, EAuthSessionGuardType: Guard } = require('steam-session');
@@ -64,13 +65,14 @@ async function passwordLogin(ctx, report, options = {}) {
   };
   async function login() {
     report('请切换到助手控制台，输入 Steam 账号名和密码。输入内容不会显示。');
-    const accountName = (await input('Steam 账号名')).trim();
+    let accountName = (await input('Steam 账号名')).trim();
     check(accountName.length > 0, '账号名不能为空');
     let password = await input('Steam 密码');
     check(password.length > 0, '密码不能为空');
     report('正在向 Steam 请求登录，请留意验证提示。');
-    const start = session.startWithCredentials({ accountName, password });
-    password = '';
+    let start;
+    try { start = session.startWithCredentials({ accountName, password }); }
+    finally { accountName = password = ''; }
     const result = await start;
     if (stop.signal.aborted) {
       session.cancelLoginAttempt();
@@ -83,9 +85,11 @@ async function passwordLogin(ctx, report, options = {}) {
       if (email || has(Guard.DeviceCode)) {
         const where = email ? '邮箱验证码' : '手机令牌验证码';
         report('请在助手控制台输入 Steam ' + where + '。' + (confirm ? '也可按 Steam 提示确认。' : ''));
-        const code = (await input('Steam ' + where + (confirm ? '，也可按 Steam 提示确认' : ''))).trim();
+        let code = (await input('Steam ' + where + (confirm ? '，也可按 Steam 提示确认' : ''))).trim();
         check(code.length > 0, '验证码不能为空');
-        await session.submitSteamGuardCode(code);
+        let submission;
+        try { submission = session.submitSteamGuardCode(code); } finally { code = ''; }
+        await submission;
       } else if (confirm) {
         report(
           has(Guard.EmailConfirmation)
@@ -103,6 +107,7 @@ async function passwordLogin(ctx, report, options = {}) {
     clearTimeout(timer);
     stop.abort();
     session.cancelLoginAttempt();
+    session.refreshToken = session.accessToken = null;
     ctx.cancelLogin = null;
   }
 }

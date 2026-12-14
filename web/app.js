@@ -277,6 +277,9 @@ function showBackup(review) {
   status.setAttribute('role', 'status');
   content.append(status);
   if (review) {
+    const totals = (sim || actual).totals;
+    if (totals && (totals.added || totals.removed || totals.renamed))
+      note([tr('新增')+' '+totals.added,tr('移除')+' '+totals.removed,tr('重命名')+' '+totals.renamed].join('  ·  '));
     const label = element('label', '');
     const skip = element('input', '');
     skip.type = 'checkbox';
@@ -493,7 +496,9 @@ function paint(s) {
   $('demo').disabled = s.busy && !sim;
   text('demo', sim ? '退出演示' : '体验演示');
   $('quit').disabled = !!sim || s.busy;
-  text('title', s.paused ? '下载已暂停' : s.recovery && p === 'ready' ? '继续未完成的更新' : titles[p]);
+  const redirect = p === 'blocked' && s.diagnostic?.code === 'INSTALL_REDIRECT';
+  text('title', redirect ? '不支持重定向安装路径' :
+    s.paused ? '下载已暂停' : s.recovery && p === 'ready' ? '继续未完成的更新' : titles[p]);
   text('message', s.message);
   text('version', g ? tr('版本') + ' ' + tr(g.build) + (g.build !== g.target ? ' → ' + tr(g.target) : '') : '版本未知');
   text(
@@ -591,7 +596,7 @@ function paint(s) {
     const row = element('div', '', 'bar'),
       bar = element('progress', '');
     bar.max = t?.[key] || 1;
-    bar.value = d[key] || 0;
+    bar.value = p === 'finished' ? bar.max : d[key] || 0;
     bar.setAttribute('aria-label', tr(label));
     row.append(
       element('span', label),
@@ -604,7 +609,7 @@ function paint(s) {
   text(
     'hint',
     p === 'old'
-      ? tr('旧文件检查') + ' ' + Math.floor((100 * (d.old || 0)) / t.old) + '%'
+      ? tr('旧文件检查') + ' ' + Math.floor((100 * (d.old || 0)) / (t.old || 1)) + '%'
       : p === 'current'
         ? '依据本机记录。若 Steam 刚发布更新，请先刷新下载页。'
         : '写入和校验显示处理量，不计入额外空间。',
@@ -624,6 +629,9 @@ function paint(s) {
       ? tr('估算含文件增长及 2 GiB 余量。已缓存') + ' ' + bytes(t.cached || 0) + (language === 'en' ? '.' : '。')
       : '检测到补丁清单后，自动估算临时空间。',
   );
+  const layoutChanges = !!(t?.added || t?.removed || t?.renamed);
+  $('layoutInfo').hidden = !layoutChanges;
+  if (layoutChanges) text('layoutInfo', [tr('新增')+' '+t.added,tr('移除')+' '+t.removed,tr('重命名')+' '+t.renamed].join('  ·  '));
   paintCatalog(s, items);
   paintMods(s);
 }
@@ -847,6 +855,7 @@ function demo() {
       verify: 207 * GiB,
       cache: 2.2 * GiB,
       reserve: 4.2 * GiB,
+      added: 3, removed: 1, renamed: 2,
     },
     done: {},
     log: [],
@@ -1014,6 +1023,14 @@ $('exitNotice').onclick = async () => {
   notice.close();
   await send('quit');
   if (!closed) showNotice();
+};
+$('privacy').onclick = () => {
+  modal('privacy', '网络与隐私');
+  note('本机面板只监听 127.0.0.1。请勿分享面板链接、二维码、验证码或授权文件。');
+  note('登录与更新会连接 Steam 和内容服务器，发送授权请求、内容库与版本编号、所需数据块的哈希。代理可能看到目标主机。');
+  note('记住登录使用 Windows 当前用户加密。能以该用户运行的程序仍可能读取授权。忘记登录只删除本机副本。');
+  note('助手不自动上传存档或模组报告。备份到同步文件夹时，其他软件可能上传副本。打开 GitHub 反馈链接会发送链接内的版本、阶段及错误码，请先检查。');
+  button('知道了', close);
 };
 $('help').onclick = () => {
   modal('help', '使用与隐私');

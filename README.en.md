@@ -4,20 +4,40 @@
 
 Short on disk space for an **ARK: Survival Ascended** update? This portable Windows x64 app reads the update queued by Steam, estimates how much free space you need, and can patch existing game files in place. It plans the update around the base game and the DLC you have installed.
 
-**[Download v0.6.1 for Windows x64 (35.08 MiB ZIP)](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.6.1/ARK-Update-Assistant-v0.6.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.6.1)
+**[Download v0.7.0 for Windows x64 (ZIP)](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.0/ARK-Update-Assistant-v0.7.0-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.0)
 
-Extract the ZIP and run **ARK-Update-Assistant.exe** (96.56 MiB). You can back up saves without signing in. After Steam sign-in, the assistant waits for you to confirm the update.
+Extract the ZIP and run **ARK-Update-Assistant.exe**. You can back up saves without signing in. After Steam sign-in, the assistant waits for you to confirm the update.
 
 > [!WARNING]
 > **Back up `ShooterGame\Saved` outside the game folder before updating.** The assistant overwrites game files without keeping a full rollback copy. A power failure, forced shutdown, or failed verification may require a repair or a fresh download through Steam.
 >
-> Version `v0.6.1` is an unsigned community release. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
+> Version `v0.7.0` uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Local scans and simulated updates have been tested. An end-to-end update with a live Steam patch is still unverified for this version.
+
+## What's new in v0.7.0
+
+**Review file changes before writing.** When paths change, both the update panel and the confirmation dialog show how many files will be added, removed or renamed. Select **Try demo** to see the sample plan below without signing in.
+
+| Change | What the assistant does | Space needed |
+| --- | --- | --- |
+| Modify | Reuses local chunks, downloads missing data and patches existing files in place. | Chunk cache and file growth. |
+| Add | Assembles each file on the same volume and verifies it before moving it into place. Stops if the destination is occupied. | Both the cache and the assembled file. |
+| Remove | Verifies the old manifest, depot ownership and file hash. Holds the file in quarantine until the update commits. | Space from removals is unavailable until cleanup. |
+| Rename | Reuses the original file when size and full hash identify a unique match. Moves it through an intermediate path. | No second full copy or download for a pure rename. |
+
+### Security and recovery
+
+- **Manifest checks.** After confirmation, the assistant retrieves target manifests over Steam-authorized HTTPS and compares paths, sizes, hashes and chunk layouts. Removals and renames also require online access to the old manifest. Missing manifests, mismatches and conflicting ownership stop the update.
+- **Write protection.** Windows file handles restrict competing writes. The assistant records manifest fingerprints and file identities, flushes data in batches and rechecks chunks after an interruption. It commits Steam's installation record only after verifying all changed files.
+- **Sign-in privacy.** The packaged app disables login-library debug output and releases references to credentials sooner. **Network & privacy** in the footer explains what Steam, proxies, backup locations and issue reports can see.
+- **Memory limits.** The scheduler caps simultaneous temporary storage for cyclic moves at 128 MiB per depot. It stops if the plan exceeds its limits. Manifests, downloads and the UI use additional memory.
+
+[Security details](docs/HARDENING.md) · [File changes and recovery](docs/STRUCTURAL.md)
+
+![v0.7.0 demo showing added, removed and renamed files below the progress bars](docs/preview-en.png)
 
 ## Language
 
 The app follows the Windows display language at startup. Chinese locales use Simplified Chinese. All other locales use English. Choose **English**, **简体中文** or **System default** in the safety notice or the top bar. Manual choices take effect immediately and persist for the current Windows user in `language-v1.txt`. Switching languages in the notice resets reading progress.
-
-![ARK Update Assistant showing a sample update plan, progress bars and disk space estimates](docs/preview-en.png)
 
 ## Game and DLC
 
@@ -31,14 +51,16 @@ The assistant includes bilingual names for known maps. Hover over a title for it
 
 You need an existing Steam installation of ARK on the **public branch** and a Steam account with access to the installed content. Steam must have queued the update and saved both sets of file manifests and the patch metadata locally.
 
-This version handles changes to existing files. Use the Steam client for first installs, patches that add, remove or rename files, and installations with redirected paths. If Steam changes the target build or the assistant can't verify the manifests or account access, it stops.
+The assistant supports verified additions, removals and renames within installed depots. Use Steam for first installs and ownership conflicts. A Steam library on a different drive is supported. If you see **Redirected installation path**, go to **Steam → Settings → Storage**, select ARK and choose **Move**. Move the game to a library without redirects, then scan again. If Steam changes the target build or the assistant can't verify the manifests or account access, it stops.
 
 ## Get started
+
+If an older version stopped during writing, verify the game files through Steam before switching versions.
 
 Before running the app, open PowerShell in the download folder and compare the result of this command with `SHA256SUMS.txt` on the release page.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.6.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.7.0-win-x64.zip -Algorithm SHA256
 ```
 
 ### Try the demo
@@ -82,7 +104,7 @@ A small download can change a large archive. The assistant compares the old and 
 
 | Panel value | How to read it |
 | --- | --- |
-| Recommended free space | Uncompressed cache for new chunks + growth of individual files + a 2 GiB safety margin. Allow extra space for save backups on the same drive. |
+| Recommended free space | Uncompressed chunk cache, file growth, new file assembly, delta marker backups and a 2 GiB safety margin. Allow extra space for save backups on the same drive. |
 | Download | Compressed bytes from the manifests. Progress includes verified chunks reused from cache, so actual network traffic can be lower. |
 | Write and verify | Bytes processed on disk. You don't need that much additional free space. |
 
@@ -115,6 +137,12 @@ Use the gear icon in the status bar while no task is running. Settings apply to 
 
 A proxy may see connection destinations. If proxy setup fails, check the address and port. The assistant won't silently switch to a direct connection.
 
+## If graphics or controls reset
+
+The patcher blocks writes to `ShooterGame\Saved`. Backups copy settings out of that folder and never restore them automatically. A change seen after the game starts needs separate investigation.
+
+Close ARK and save a separate copy of `ShooterGame\Saved\Config\Windows`. Compare `GameUserSettings.ini` (graphics) and `Input.ini` (controls) with the same files in your pre-update backup. If you can reproduce the change, compare file hashes or modification times before patching, after patching but before launching ARK, and after the first game session. Keep full configuration files and saves private.
+
 ## Recovery and troubleshooting
 
 | Symptom | Next step |
@@ -129,7 +157,9 @@ Choose **Report a problem** or **Report this error** to review the version, upda
 
 ## Run from source
 
-Use Windows x64, Node.js 24.16 or later in the 24.x series, and npm.
+Clone the Git repository so the build can record its commit ID. The release asset `provenance.json` lists the source commit, runtime, dependency audit summary and artifact hashes. This unsigned local record cannot independently authenticate the publisher.
+
+Use Windows x64, the official Node.js 24.24.0 win-x64 binary, and npm.
 
 ```powershell
 npm ci --ignore-scripts
@@ -137,15 +167,17 @@ npm test
 npm start
 ```
 
-Close the assistant before building. The build requires Windows SDK SignTool and curl. UI tests use Edge or Chrome. Set `BROWSER_EXE` to override the browser path.
+Close the assistant before building. The build requires Windows SDK SignTool and curl. UI tests use Edge or Chrome. Set `BROWSER_EXE` to override the browser path. The commands below generate a temporary self-signed certificate and delete its private key after signing. Omit `--local-test-sign` for an unsigned build.
 
 ```powershell
-npm run build
-node tools/ui-test.js
-.\tools\package.ps1
+npm run audit:deps
+node tools/ui-test.js --local
+node tools/build.js --versioned --local-test-sign
+.\tools\package.ps1 -Versioned
+node tools/provenance.js dist/v0.7.0
 ```
 
-The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist`.
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.7.0`.
 
 ## Credits and license
 

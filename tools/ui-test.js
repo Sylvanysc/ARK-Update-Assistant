@@ -105,6 +105,9 @@ async function captureDialog(dialog, path) {
     await hide.click();
     await notice.waitFor({ state: 'hidden' });
     assert(db.dismissed());
+    await page.locator('#privacy').click();
+    assert.match(await page.locator('#modal').innerText(), /同步文件夹/);
+    await page.locator('#close').click();
     await page.locator('#review').click();
     await page.getByText('恢复每次显示').click();
     await notice.waitFor({ state: 'hidden' });
@@ -162,6 +165,7 @@ async function captureDialog(dialog, path) {
     assert.equal(await page.locator('#title').innerText(), '有可用更新');
     assert(await page.locator('#modExport').isDisabled());
     assert(await page.locator('#modCheck').isDisabled());
+    assert.match(await page.locator('#layoutInfo').innerText(), /新增 3.*移除 1.*重命名 2/);
     await page.locator('.modPanel').screenshot({path:shot('mod-health-zh.png')});
     await page.locator('#modHelp').click();
     assert.equal(await page.locator('.modTip').count(),4);
@@ -310,6 +314,10 @@ async function captureDialog(dialog, path) {
     assert(englishIssue.searchParams.get('title').includes('Download · HTTP 304'));
     assert(!englishIssue.href.includes('private-test-data'));
     await page.locator('#close').click();
+    await page.locator('#privacy').click();
+    await english('#modal');
+    assert.match(await page.locator('#modal').innerText(), /127\.0\.0\.1/);
+    await page.locator('#close').click();
     await settings.click();
     await page.getByRole('button', { name: 'Manual', exact: true }).click();
     await english('#modal');
@@ -318,6 +326,7 @@ async function captureDialog(dialog, path) {
     await english();
     assert.equal(await page.locator('#title').innerText(), 'Update available');
     await page.setViewportSize({width:1360,height:990});
+    assert.match(await page.locator('#layoutInfo').innerText(), /Added 3.*Removed 1.*Renamed 2/);
     await page.locator('.modPanel').screenshot({path:shot('mod-health-en.png')});
     await page.locator('#modHelp').click();
     await english('#modal');
@@ -459,6 +468,21 @@ async function captureDialog(dialog, path) {
     await page.locator('#confirmUpdate').click();
     await page.waitForSelector('#modal',{state:'hidden'});
     assert.equal(calls,1);
+    const linkedRoot = path.join(base,'linked-game');
+    fs.symlinkSync(root,linkedRoot,'junction');
+    const previousLocation = L.locate;
+    L.locate = () => ({...previousLocation(), root:linkedRoot});
+    c.action('scan');
+    await page.getByText('Redirected installation path',{exact:true}).waitFor();
+    assert.match(await page.locator('#message').innerText(),/Settings → Storage.*Move.*scan again/);
+    assert.equal(c.state.phase,'blocked');
+    assert.equal(c.state.diagnostic.code,'INSTALL_REDIRECT');
+    assert.throws(()=>c.action('start'));
+    await page.locator('#language').selectOption('zh');
+    await page.getByText('不支持重定向安装路径',{exact:true}).waitFor();
+    assert.match(await page.locator('#message').innerText(),/设置 → 存储空间.*移动.*重新检测/);
+    assert.equal(calls,1);
+    L.locate = previousLocation;
     const fresh = await open(create(require('../src/profile').profile(path.join(base, 'fresh')), 'en-US'));
     try {
       const other = await browser.newPage({ locale: 'zh-CN', viewport: { width: 390, height: 800 } });

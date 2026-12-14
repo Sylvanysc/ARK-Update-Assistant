@@ -1,35 +1,31 @@
-## Windows x64 · ARK 更新助手 v0.6.1
+## ARK 更新助手 v0.7.0 · Windows x64
 
-下载 **ARK-Update-Assistant-v0.6.1-win-x64.zip**（35.08 MiB），与 `SHA256SUMS.txt` 核对后解压。退出旧版，运行 `ARK-Update-Assistant.exe`（96.56 MiB）。无需安装 Node.js。
+下载 **ARK-Update-Assistant-v0.7.0-win-x64.zip**，核对 `SHA256SUMS.txt` 后解压，运行 `ARK-Update-Assistant.exe`。无需安装 Node.js。[中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.7.0/README.md)
 
-本版新增 **模组空间统计**。退出游戏后，在 DLC 列表下方点击 **开始检测**，无需登录 Steam。
+**先备份存档。** 原地更新没有完整回滚副本。旧版本若在写入中途退出，请先用 Steam 验证游戏文件。
 
-- 查看游戏盘、系统盘余量，比较上次成功更新前后的可用空间。
-- 核对模组目录和索引，检查未完成下载、补丁缓存与 Steam 暂存。
-- 查看近期 CurseForge 日志的连接失败、超时和空间警告。点击 **遇到问题？** 查看可能原因和排查步骤。
-- 在本机导出仅含版本、时间和汇总统计的 JSON 报告。助手不会上传报告或删除模组。
+- 更新计划和确认窗口会列出新增、移除及重命名数量。新增文件先拼装校验，移除文件先隔离，能唯一匹配的纯改名复用原文件。
+- 确认后核对 Steam 在线清单。移除和改名还需核实旧清单。文件归属冲突、目标已被占用、缺少清单或路径重定向时停止。
+- 加强写入占用保护和中断恢复，限制调度内存。登录库敏感调试输出已停用。页脚新增「网络与隐私」。
+- 补丁禁止写入 `ShooterGame\Saved`。模拟更新前后，画质、按键等五份配置文件的哈希和修改时间均保持一致。
 
-**使用限制** 这是未签名的第三方工具，仅处理 Steam 公开分支中已排队、清单完整且只修改已有文件的补丁。原地写入中断可能需要在 Steam 中修复或重新下载。存档副本无法回滚完整游戏。
+本版使用**临时自签名**，Windows 可能提示未知发布者。请勿导入证书或降低安全设置。`provenance.json` 是本地生成的未签名构建记录，不提供发布者身份认证。
 
-[中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.6.1/README.md)
+## ARK Update Assistant v0.7.0 · Windows x64
 
-## Windows x64 · ARK Update Assistant v0.6.1
+Download **ARK-Update-Assistant-v0.7.0-win-x64.zip**, check it against `SHA256SUMS.txt`, extract it and run `ARK-Update-Assistant.exe`. No Node.js installation is required. [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.7.0/README.en.md)
 
-Download **ARK-Update-Assistant-v0.6.1-win-x64.zip** (35.08 MiB). Verify the download against `SHA256SUMS.txt`, extract it, close the previous version and run `ARK-Update-Assistant.exe` (96.56 MiB). No Node.js installation is required.
+**Back up your saves first.** In-place updates have no full rollback copy. If an older version stopped while writing, verify the game files through Steam before switching versions.
 
-This release adds **Mod storage** below the DLC list. Close ARK and select **Check mods**. No Steam sign-in is required.
+- Review additions, removals and renames before confirming. New files are staged and verified, removals are quarantined until commit and unambiguous renames reuse existing files.
+- The assistant checks online Steam manifests. Removals and renames also need the old manifest. Conflicts, occupied destinations, missing manifests and redirected paths stop the update.
+- Stronger file locking, interruption recovery and scheduler memory limits protect the update. Login-library debug output is disabled. Open **Network & privacy** in the footer for details.
+- Patch writes to `ShooterGame\Saved` are blocked. Five graphics, controls and related settings files kept their hashes and modification times in the simulated update.
 
-- Compare free space on both drives and see how game drive space changed during the last successful update.
-- Compare mod folders with the index and check partial downloads, patch caches and Steam staging.
-- Review recent CurseForge connection failures, timeouts and space warnings. Select **Having trouble?** for troubleshooting steps.
-- Export a local JSON report with only the version, timestamps and aggregate statistics. The assistant never uploads the report or deletes mods.
-
-**Limitations** This unsigned community tool supports queued public-branch updates with complete Steam manifests and changes to existing files only. Interrupting an in-place write may require a repair or fresh download. Save backups cannot roll back game files.
-
-[English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.6.1/README.en.md)
+The EXE is **temporarily self-signed**. Windows may show an unknown publisher. Do not install certificates or disable security protections. The unsigned `provenance.json` describes the local build and does not authenticate the publisher.
 
 ### 测试范围 / Test coverage
 
-已通过 41 项自动化测试、300 组随机调度、1,024 种地图安装组合、双语浏览器交互、本机扫描和免安装程序重启测试。本版本未使用真实 Steam 账号进行在线补丁更新。
+54 项自动化测试、300 组随机调度、1,024 种地图安装组合、双语界面及独立程序测试通过。未使用真实账号在线更新游戏。
 
-Passed 41 automated tests, 300 randomized scheduling cases, 1,024 map installation combinations, bilingual browser checks, a local scan and a portable restart test. No live Steam sign-in or online game patch was performed for this version.
+Passed 54 automated tests, 300 randomized scheduling cases, 1,024 map installation combinations, bilingual UI checks and portable smoke tests. No live Steam account or online game patch was used in these tests.

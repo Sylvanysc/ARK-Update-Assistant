@@ -1,0 +1,138 @@
+'use strict';
+const test = require('node:test'), assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
+const { spawnSync } = require('node:child_process');
+const L = require('../src/local'), E = require('../src/engine');
+const { verifyManifests } = require('../src/connection');
+const { normalize, fingerprint, schedule, buildPlan } = require('../src/plan');
+const schema = require('steam-user/protobufs/generated/_load.js');
+const Content = require('steam-user/components/content_manifest.js');
+const d = {owner:2399830, id:2399831, old:'100', target:'101', marker:'depot_2399831_100_101.delta'};
+const noop = () => {};
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ark-harden-'));
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }));
+  const g = { root, apps:root, work:path.join(root, 'work') };
+  fs.mkdirSync(path.join(root,'downloading'));
+  return g;
+}
+function manifest(text, filename = 'a.bin') {
+  const chunks = Array.from(text, (x,offset) => ({sha:L.sha(x),offset,cb_original:1,cb_compressed:2}));
+  return {depot_id:d.id, gid_manifest:'101', files:[{filename, size:text.length, flags:0, sha_content:L.sha(text), chunks}]};
+}
+function binary(text) {
+  const f = manifest(text).files[0];
+  f.sha_content = Buffer.from(f.sha_content, 'hex');
+  for (const c of f.chunks) c.sha = Buffer.from(c.sha, 'hex');
+  function section(magic, proto, obj) {
+    const data = proto.encode(obj).finish(), head = Buffer.alloc(8);
+    head.writeUInt32LE(magic);
+    head.writeUInt32LE(data.length,4);
+    return Buffer.concat([head,data]);
+  }
+  return Buffer.concat([
+    section(0x71f617d0,schema.ContentManifestPayload,{mappings:[f]}),
+    section(0x1f4812be,schema.ContentManifestMetadata,{depot_id:d.id,gid_manifest:d.target,filenames_encrypted:false}),
+    Buffer.from('ab15c432','hex'),
+  ]);
+}
+test('Steam protobuf HTTPS comparison rejects a substituted manifest with unchanged IDs',async()=>{
+  const jobs = [{d, targetHash:fingerprint(normalize(Content.parse(binary('abc'))))}];
+  let data = binary('abc'), calls = 0;
+  const client = {
+    getContentServers:async()=>({servers:[{Host:'example.invalid',https_support:'optional'}]}),
+    async getRawManifest(owner,id,version,branch) {
+      assert.deepEqual([owner,id,version,branch],[d.owner,d.id,d.target,'public']);
+      const {servers:[s]} = await this.getContentServers();
+      assert.equal(s.https_support,'mandatory');
+      if (!calls++) throw Error('HTTP error 403');
+      if (calls===2) assert.equal(s.usetokenauth,1);
+      return {manifest:data};
+    },
+  };
+  await verifyManifests(client,jobs);
+  assert.equal(calls,2);
+  data = binary('abe');
+  await assert.rejects(verifyManifests(client,jobs), /在线目标清单/);
+  client.getContentServers = async()=>({servers:[{Host:'example.invalid',https_support:'none'}]});
+  await assert.rejects(verifyManifests(client,jobs), /HTTPS/);
+  const a=manifest('abc'), b=manifest('abc');
+  b.files[0].chunks[1].offset=9;
+  assert.notEqual(fingerprint(a),fingerprint(b));
+  assert.notEqual(fingerprint(a),fingerprint(manifest('abc','A.bin')));
+});
+test('scheduled live cycle storage has an enforced byte limit',()=>{
+  const plan = buildPlan(manifest('ab'),manifest('ba'));
+  assert.equal(schedule(plan,1).peak,1);
+  assert.throws(()=>schedule(plan,0), /预算/);
+});
+test('classify structural changes and reject junctions or hardlinks',t=>{
+  const g=fixture(t), a=manifest('abc'), empty={files:[]};
+  for (const [old,next,kind] of [[a,empty,'removed'],[empty,a,'added'],
+    [a,manifest('abc','b.bin'),'renamed'],[a,manifest('abc','A.bin'),'renamed']])
+    assert.equal(E.makeJob(d,old,next).counts[kind],1);
+  const p=path.join(g.root,'a.bin');
+  fs.writeFileSync(p,'abc');
+  fs.linkSync(p,path.join(g.root,'other'));
+  assert.throws(()=>E.validateSource(g,[E.makeJob(d,a,manifest('bac'))],false),/链接/);
+  const j=path.join(g.root,'redirect');
+  fs.symlinkSync(path.join(g.root,'downloading'),j,'junction');
+  assert.throws(()=>L.plain(j,true), /重定向/);
+  assert.throws(()=>L.installPath(j,true), {code:'INSTALL_REDIRECT',message:/设置 → 存储空间/});
+  assert.throws(()=>L.installPath(p), e=>e.code !== 'INSTALL_REDIRECT' && /链接/.test(e.message));
+  fs.writeFileSync(path.join(j,'test.bin'),'abc');
+  const job = E.makeJob(d,manifest('abc','redirect\\test.bin'),manifest('bcd','redirect\\test.bin'));
+  assert.throws(()=>E.validateSource(g,[job],false),{code:'INSTALL_REDIRECT'});
+  assert.throws(()=>E.localPlan({...g,root:j,pending:true,branch:'public',build:'1',target:'2'}),
+    {code:'INSTALL_REDIRECT'});
+});
+test('Windows write guard rejects competing writers before, during and after verification',async t=>{
+  const g=fixture(t), name='测试 文件.bin', p=path.join(g.root,name);
+  fs.writeFileSync(p,'ab');
+  const jobs=[E.makeJob(d,manifest('ab',name),manifest('ba',name))];
+  const fd=fs.openSync(p,'r+');
+  try { await assert.rejects(E.guardFiles(g,jobs), /独占/); } finally { fs.closeSync(fd); }
+  const lock=await E.guardFiles(g,jobs);
+  try {
+    await E.verifyOld(g,jobs);
+    assert.throws(()=>fs.appendFileSync(p,'x'),/EBUSY|EPERM|EACCES/);
+    await E.writeJob(g,jobs[0],()=>assert.fail(),noop,false,lock);
+    await E.verifyNew(g,jobs,noop);
+    assert.throws(()=>fs.renameSync(p,p+'.bad'),/EBUSY|EPERM|EACCES/);
+    lock.check();
+  } finally {await lock.close();}
+  assert.equal(fs.readFileSync(p,'utf8'),'ba');
+  fs.appendFileSync(p,'x');
+});
+test('interrupted commit leaves originals, accepts identical backups and rejects changed markers',t=>{
+  const g=fixture(t), jobs=[{d,downloads:new Map()}], p=path.join(g.apps,'downloading',d.marker);
+  fs.writeFileSync(p,'delta');
+  E.preserveMarkers(g,jobs);
+  E.preserveMarkers(g,jobs);
+  assert.equal(fs.readFileSync(p,'utf8'),'delta');
+  fs.writeFileSync(p,'other');
+  assert.throws(()=>E.preserveMarkers(g,jobs), /备份/);
+  E.cleanup(g,jobs);
+  assert.equal(fs.readFileSync(p,'utf8'),'other');
+  fs.writeFileSync(p,'delta');
+  E.cleanup(g,jobs);
+  assert(!fs.existsSync(p));
+});
+test('resume repairs a damaged keep region using a verified block',async t=>{
+  const g=fixture(t), p=path.join(g.root,'a.bin');
+  const job=E.makeJob(d,manifest('abc'),manifest('acb'));
+  fs.writeFileSync(p,'xbc');
+  const fetch=async (_,hash)=>Buffer.from(['a','b','c'].find(x=>L.sha(x)===hash));
+  await E.writeJob(g,job,fetch,noop,true);
+  await E.verifyNew(g,[job],noop);
+});
+test('an inherited DEBUG setting cannot print a simulated authorization response',()=>{
+  const code="require('./src/main');require('debug')('steam-session:LoginSession')('poll response','test-only-fixture')";
+  const r=spawnSync(process.execPath,['-e',code],{env:{...process.env,DEBUG:'*'},encoding:'utf8'});
+  assert.equal(r.status,0);
+  assert.doesNotMatch(r.stdout+r.stderr,/test-only-fixture/);
+  const refuse="require('./src/connection').signIn({},null,{}).catch(e=>{process.exitCode=e.message.includes('Node')?0:1;console.log('blocked')})";
+  const trace=spawnSync(process.execPath,['-e',refuse],{env:{...process.env,NODE_DEBUG:'https'},encoding:'utf8'});
+  assert.equal(trace.status,0);
+  assert.match(trace.stdout,/blocked/);
+});

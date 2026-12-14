@@ -1,4 +1,5 @@
 'use strict';
+require('./quiet');
 const http = require('node:http'),
   crypto = require('node:crypto'),
   fs = require('node:fs'),
@@ -101,7 +102,7 @@ async function start() {
     (c.state.language === 'zh'
       ? 'ARK 更新助手  |  Windows x64\n更新期间请保持窗口开启。请勿分享本机链接。\n'
       : 'ARK Update Assistant  |  Windows x64\nKeep this window open during updates. Do not share the local link.\n') +
-      url,
+      (process.argv.includes('--no-browser') ? url : ''),
   );
   if (!process.argv.includes('--no-browser'))
     spawn(system('rundll32'), ['url.dll,FileProtocolHandler', url], {

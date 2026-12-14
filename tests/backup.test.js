@@ -29,7 +29,8 @@ test('Independent verified snapshots keep worlds, profiles, tribes, transfers, m
   const {g,src,folder,write} = fixture(t);
   const keep = ['SavedArksLocal/TheIsland_WP/TheIsland_WP.ark','SavedArksLocal/LocalPlayer.arkprofile',
     'SavedArksLocal/123.arktribe','LocalProfiles/PlayerLocalData.arkprofile',
-    'Config/Windows/Game.ini','SaveGames/模组.sav'];
+    'Config/Windows/Game.ini','Config/Windows/GameUserSettings.ini','Config/Windows/Input.ini',
+    'Config/Windows/Engine.ini','Config/Windows/Scalability.ini','SaveGames/模组.sav'];
   for (const name of [...keep,'Logs/latest.log','Crashes/error','Cache/temp','Temp/other']) write(name);
   const first = await B.snapshot(g,folder);
   const base = path.join(folder,first.name);
@@ -82,13 +83,15 @@ test('Sign-in alone cannot start an update. Standalone, cancel, failure, skip an
   mock(E,'localPlan',()=>({jobs:[{d:g.depots[0],size:10,counts:{},plan:{files:[{oldSize:8}]}}],
     totals:{reserve:1,grow:2,patch:10,download:2,verify:10}}));
   mock(E,'cacheSize',()=>0);
-  for (const k of ['checkIdle','validateSource','buildRecord','checkRemote','commit','cleanup']) mock(E,k);
+  for (const k of ['checkIdle','validateSource','buildRecord','preserveMarkers','checkRemote','commit','cleanup']) mock(E,k);
   mock(network,'resolveRoute',()=>({label:'fixture'}));
   mock(network,'activate',()=>({close(){}}));
   const login=mock(net,'signIn',async()=>({}));
   mock(net,'logout');
   const remote=mock(net,'metadata',async()=>({}));
   mock(net,'downloader');
+  mock(net,'verifyManifests',async()=>{});
+  mock(E,'guardFiles',async()=>({check(){},async close(){}}));
   for(const [k,index,n] of [['prefetch',3,2],['verifyOld',2,8],['writeJob',3,10],['verifyNew',2,10]])
     mock(E,k,async(...args)=>args[index](n,g.depots[0],path.join(dir,'fixture.ucas')));
   const picker=mock(B,'choose',async()=>folder);

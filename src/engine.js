@@ -2,27 +2,27 @@
 const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
-const { check, plain, folder, confined, sha, atomic, running, parse } = require('./local');
-const { loadManifest, buildPlan, schedule } = require('./plan');
+const { check, plain, installPath, folder, confined, sha, atomic, parse } = require('./local');
+const { fingerprint, loadManifest, buildPlan, schedule } = require('./plan');
+const { guardFiles } = require('./guard');
 const GiB = 2 ** 30;
 const add = (items, map) => items.reduce((t, v) => t + map(v), 0);
-const equal = (a, b) => a.filename.toLowerCase() === b.filename.toLowerCase();
 const files = (m) => m.files.filter((f) => !(f.flags & 64));
-const fail = '检测到新增、删除或重命名文件。助手只处理原有文件的变更，请使用 Steam 更新。';
+const layoutOps = require('./layout');
+const fail = '清单包含路径冲突或不支持的文件类型，请使用 Steam 更新。';
 function makeJob(d, oldM, newM) {
   const old = files(oldM),
     next = files(newM),
     map = new Map(old.map((f) => [f.filename.toLowerCase(), f]));
   check(!oldM.filenames_encrypted && !newM.filenames_encrypted, '本机清单已加密，请使用 Steam 更新');
   check(
-    old.length === next.length &&
-      map.size === old.length &&
+    map.size === old.length &&
       new Set(next.map((f) => f.filename.toLowerCase())).size === next.length,
     fail,
   );
   for (const f of [...old, ...next]) {
     check(
-      !f.linktarget && map.has(f.filename.toLowerCase()) && Number.isSafeInteger(f.size) && f.size >= 0,
+      !f.linktarget && typeof f.filename === 'string' && Number.isSafeInteger(f.size) && f.size >= 0,
       fail,
     );
     let offset = 0;
@@ -30,6 +30,7 @@ function makeJob(d, oldM, newM) {
       check(
         c.offset === offset &&
           /^[a-f0-9]{40}$/.test(c.sha) &&
+          Number.isSafeInteger(c.cb_original) && Number.isSafeInteger(c.cb_compressed) &&
           c.cb_original > 0 &&
           c.cb_original <= 16 * 1024 ** 2 &&
           c.cb_compressed > 0,
@@ -39,30 +40,42 @@ function makeJob(d, oldM, newM) {
     }
     check(offset === f.size, '文件长度与清单不一致');
   }
-  const plan = buildPlan(oldM, newM);
+  const targets = new Map(next.map(f => [f.filename, f.sha_content]));
+  const { layout, retained, existing } = layoutOps.classify(old, next);
+  // No in-place instruction may depend on a source that could already be moved on restart.
+  const plan = buildPlan({files: retained}, {files: existing});
   check(!plan.deleted.length, fail);
   const downloads = new Map();
+  for (const row of layout) if (row.kind === 'added')
+    for (const op of row.ops) downloads.set(op.sha, { ...op, file: row.to });
   for (const f of plan.files) {
     f.previous = map.get(f.filename.toLowerCase()).sha_content;
-    f.expected = next.find((x) => equal(x, f)).sha_content;
+    f.expected = targets.get(f.filename);
     check(
       [f.previous, f.expected].every((h) => /^[a-f0-9]{40}$/.test(h)),
       '缺少可用的文件哈希',
     );
     for (const op of f.ops) if (op.type === 'download') downloads.set(op.sha, { ...op, file: f.filename });
   }
+  const added = layout.filter(row => row.kind === 'added');
+  const extra = add(added, row => row.size);
   const counts = {
+    added: added.length,
+    removed: layout.filter(row => row.kind === 'removed').length,
+    renamed: layout.filter(row => row.kind === 'renamed').length,
     download: add([...downloads.values()], (o) => o.compressed),
     cache: add([...downloads.values()], (o) => o.len),
-    patch: plan.totals.move + plan.totals.download,
-    verify: add(plan.files, (f) => f.size),
-    grow: add(plan.files, (f) => Math.max(0, f.size - f.oldSize)),
+    patch: plan.totals.move + plan.totals.download + extra,
+    verify: add(plan.files, (f) => f.size) + add(layout, row => row.to ? row.size : 0),
+    grow: extra + add(plan.files, (f) => Math.max(0, f.size - f.oldSize)),
   };
-  return { d, plan, downloads, counts, size: add(next, (f) => f.size) };
+  // Check the complete graph before login or any modification, including later depots.
+  const { peak } = schedule(plan);
+  return { d, plan, layout, ownership: [...new Set([...old, ...next].map(f => f.filename.toLowerCase()))], peak, sourceHash: fingerprint(oldM), targetHash: fingerprint(newM), downloads, counts, size: add(next, (f) => f.size) };
 }
 function summarize(jobs) {
   const totals = {};
-  for (const key of ['download', 'cache', 'patch', 'verify', 'grow'])
+  for (const key of ['download', 'cache', 'patch', 'verify', 'grow', 'added', 'removed', 'renamed'])
     totals[key] = add(jobs, (j) => j.counts[key]);
   totals.reserve = totals.cache + totals.grow + 2 * GiB;
   return totals;
@@ -72,7 +85,9 @@ function localPlan(g) {
     g.pending && g.target !== g.build && BigInt(g.target) > BigInt(g.build) && g.branch === 'public',
     '仅支持 Steam 已排队的公开分支更新',
   );
+  installPath(g.root, true);
   const dir = path.join(g.apps, 'downloading');
+  if (fs.existsSync(dir)) plain(dir, true);
   const markers = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   const jobs = [];
   for (const d of g.depots) {
@@ -93,8 +108,16 @@ function localPlan(g) {
     jobs.push(makeJob({ ...d, target, marker: matches[0][0] }, get(d.old), get(target)));
   }
   const totals = summarize(jobs);
+  for (const {d} of jobs) {
+    const src = path.join(dir, d.marker);
+    const saved = path.join(g.work, 'steam-backup', d.marker);
+    if (!fs.existsSync(saved)) totals.reserve += plain(src).size;
+  }
+  const renamedBytes = add(jobs, j => add(j.layout, r => r.kind === 'renamed' ? r.size : 0));
+  const structural = jobs.some(j => j.layout.length);
   check(
-    jobs.length && totals.verify > 0 && (!g.stage || g.stage === totals.verify),
+    jobs.length && (totals.verify > 0 || structural) &&
+      (!g.stage || g.stage === totals.verify || (structural && g.stage === totals.verify - renamedBytes)),
     'Steam 差分清单尚不完整。请先让 Steam 尝试更新，暂停后重新检测。',
   );
   const used = new Set();
@@ -104,7 +127,22 @@ function localPlan(g) {
       check(!used.has(name), '内容库文件相互重叠');
       used.add(name);
     }
-  return { jobs, totals };
+  const witnesses = [];
+  if (structural) {
+    for (const d of g.depots) {
+      if (jobs.some(j => j.d.id === d.id)) continue;
+      const file = path.join(g.steam, 'depotcache', d.id + '_' + d.old + '.manifest');
+      check(fs.existsSync(file), '无法核实全部已安装内容库的文件归属，请使用 Steam 更新。');
+      plain(file);
+      const m = loadManifest(file);
+      check(+m.depot_id === d.id && String(m.gid_manifest) === d.old, '清单编号不匹配');
+      witnesses.push({ d: {...d, target:d.old}, targetHash:fingerprint(m),
+        ownership: files(m).map(f => f.filename.toLowerCase()) });
+    }
+    layoutOps.ownership(jobs, witnesses);
+    layoutOps.preflight(g, jobs, fs.existsSync(path.join(g.work, 'started.json')));
+  }
+  return { jobs, totals, witnesses };
 }
 function checkRemote(g, jobs, apps) {
   const base = apps[g.appId || 2399830]?.appinfo?.depots;
@@ -124,7 +162,7 @@ function validateSource(g, jobs, recover) {
       const name = confined(g.root, f.filename);
       check(!names.has(name.toLowerCase()), '内容库文件冲突');
       names.add(name.toLowerCase());
-      const st = plain(name);
+      const st = installPath(name);
       check(
         st.size === f.oldSize || (recover && st.size === f.size),
         '安装文件长度异常，请使用 Steam 验证',
@@ -136,7 +174,7 @@ function validateSource(g, jobs, recover) {
         if (o.src) {
           const p = confined(g.root, o.src.file);
           if (!names.has(p.toLowerCase())) {
-            plain(p);
+            installPath(p);
             names.add(p.toLowerCase());
           }
         }
@@ -213,15 +251,16 @@ async function readAt(handle, offset, len) {
 }
 // A resumed pass checks destinations first. A missing source can only be
 // replaced by a verified matching block from an authorized Steam session.
-async function writeJob(g, j, fetch, step, recover) {
+async function writeJob(g, j, fetch, step, recover, guard) {
+  const writer = guard || await guardFiles(g, [j]);
   const handles = new Map(),
     stash = new Map();
   const get = async (name) => {
     const file = confined(g.root, name),
       key = file.toLowerCase();
     if (!handles.has(key)) {
-      plain(file);
-      handles.set(key, await fs.promises.open(file, 'r+'));
+      installPath(file);
+      handles.set(key, await fs.promises.open(file, 'r'));
     }
     return handles.get(key);
   };
@@ -229,9 +268,21 @@ async function writeJob(g, j, fetch, step, recover) {
     const { steps } = schedule(j.plan);
     for (const f of j.plan.files) {
       const h = await get(f.filename);
-      if ((await h.stat()).size < f.size) await h.truncate(f.size);
+      if ((await h.stat()).size < f.size) await writer.truncate(f.filename, f.size);
     }
-    let count = 0;
+    let dirty = 0, last = Date.now();
+    async function checkpoint(bytes) {
+      dirty += bytes;
+      if (dirty >= 64 * 1024 ** 2) {
+        await writer.sync();
+        dirty = 0;
+      }
+      if (Date.now() - last > 5000) {
+        if (g.file) checkIdle(g);
+        writer.check();
+        last = Date.now();
+      }
+    }
     for (const s of steps) {
       const o = s.op;
       if (s.stash) {
@@ -242,6 +293,7 @@ async function writeJob(g, j, fetch, step, recover) {
       const h = await get(o.file);
       if (recover && sha(await readAt(h, o.offset, o.len)) === o.sha) {
         stash.delete(o.id);
+        await checkpoint(0);
         step(o.len, j.d, o.file);
         continue;
       }
@@ -255,22 +307,31 @@ async function writeJob(g, j, fetch, step, recover) {
         b = await fetch(j.d, o.sha);
         check(b.length === o.len && sha(b) === o.sha, '修复数据校验失败');
       }
-      const { bytesWritten } = await h.write(b, 0, b.length, o.offset);
-      check(bytesWritten === b.length, '磁盘写入不完整');
-      if (++count % 2048 === 0) for (const x of handles.values()) await x.sync();
+      await checkpoint(0);
+      await writer.write(o.file, o.offset, b);
+      await checkpoint(b.length);
       step(o.len, j.d, o.file);
     }
-    for (const f of j.plan.files) await (await get(f.filename)).truncate(f.size);
+    // A crash can damage even a region that was originally marked "keep".
+    if (recover) for (const f of j.plan.files) {
+      const h = await get(f.filename);
+      for (const o of f.ops) if (o.type === 'keep') {
+        await checkpoint(0);
+        if (sha(await readAt(h, o.offset, o.len)) === o.sha) continue;
+        const b = await fetch(j.d, o.sha);
+        check(b.length === o.len && sha(b) === o.sha, '修复数据校验失败');
+        await writer.write(f.filename, o.offset, b);
+        await checkpoint(b.length);
+      }
+    }
+    for (const f of j.plan.files) {
+      if ((await (await get(f.filename)).stat()).size !== f.size) await writer.truncate(f.filename, f.size);
+    }
+    await writer.sync();
+    writer.check();
   } finally {
-    await Promise.all(
-      [...handles.values()].map(async (h) => {
-        try {
-          await h.sync();
-        } finally {
-          await h.close();
-        }
-      }),
-    );
+    try { await Promise.all([...handles.values()].map(h => h.close())); }
+    finally { if (!guard) await writer.close(); }
   }
 }
 async function verifyNew(g, jobs, step) {
@@ -278,7 +339,7 @@ async function verifyNew(g, jobs, step) {
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
       check(
-        plain(p).size === f.size && (await digest(p, (n) => step(n, j.d, f.filename))) === f.expected,
+        installPath(p).size === f.size && (await digest(p, (n) => step(n, j.d, f.filename))) === f.expected,
         '新版本校验失败，未提交安装记录',
       );
     }
@@ -327,37 +388,56 @@ function buildRecord(g, jobs) {
   return t;
 }
 function checkIdle(g) {
-  const proc = running();
+  const proc = require('./local').running();
   check(!proc.steam && !proc.game, '请完全退出 Steam 和 ARK 后继续');
   plain(g.file);
   check(fs.readFileSync(g.file, 'utf8') === g.text, 'Steam 安装记录已变更，请重新检测');
 }
-function commit(g, jobs, text) {
-  checkIdle(g);
+function fileHash(p) {
+  plain(p);
+  const fd = fs.openSync(p, 'r');
+  try {
+    const hash = crypto.createHash('sha256'), block = Buffer.alloc(1024 ** 2);
+    let n;
+    while ((n = fs.readSync(fd, block))) hash.update(block.subarray(0, n));
+    return hash.digest('hex');
+  } finally { fs.closeSync(fd); }
+}
+function preserveMarkers(g, jobs) {
   const saved = path.join(g.work, 'steam-backup');
   folder(saved);
-  const moves = [];
   for (const j of jobs) {
     const p = path.join(g.apps, 'downloading', j.d.marker),
       to = path.join(saved, j.d.marker);
     plain(p);
-    check(!fs.existsSync(to), '差分清单备份已存在');
-    moves.push([p, to]);
-  }
-  const moved = [];
-  try {
-    for (const [p, to] of moves) {
-      fs.renameSync(p, to);
-      moved.push([p, to]);
+    if (!fs.existsSync(to)) {
+      const tmp = to + '.' + crypto.randomUUID() + '.tmp';
+      fs.copyFileSync(p, tmp, fs.constants.COPYFILE_EXCL);
+      try {
+        const fd = fs.openSync(tmp, 'r+');
+        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+        check(fileHash(p) === fileHash(tmp), '差分清单备份校验失败');
+        fs.renameSync(tmp, to);
+      } catch (e) { fs.unlinkSync(tmp); throw e; }
     }
-    checkIdle(g);
-    atomic(g.file, Buffer.from(text));
-  } catch (e) {
-    for (const [p, to] of moved.reverse()) if (!fs.existsSync(p)) fs.renameSync(to, p);
-    throw e;
+    check(fileHash(p) === fileHash(to), '差分清单备份校验失败');
   }
 }
+function commit(g, jobs, text, guard) {
+  checkIdle(g);
+  preserveMarkers(g, jobs);
+  checkIdle(g);
+  guard.check();
+  // This atomic replacement is the only commit point. Until it succeeds
+  // Steam's original markers remain in place and the same plan can resume.
+  atomic(g.file, Buffer.from(text));
+}
 function cleanup(g, jobs) {
+  for (const {d} of jobs) {
+    const p = path.join(g.apps, 'downloading', d.marker);
+    const backup = path.join(g.work, 'steam-backup', d.marker);
+    if (fs.existsSync(backup) && fs.existsSync(p) && fileHash(p) === fileHash(backup)) fs.unlinkSync(p);
+  }
   for (const j of jobs)
     for (const o of j.downloads.values()) {
       const p = cacheFile(g, j, o);
@@ -368,6 +448,10 @@ function cleanup(g, jobs) {
     }
 }
 module.exports = {
+  preserveMarkers,
+  digest,
+  cached,
+  guardFiles,
   makeJob,
   localPlan,
   checkRemote,

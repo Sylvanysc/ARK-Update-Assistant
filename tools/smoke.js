@@ -123,6 +123,7 @@ async function test() {
       if (restarted.exitCode === null) restarted.kill();
       await exit;
     }
+    assert.doesNotMatch(stderr, /DEP0005|poll response|start qr session response/i);
     console.log('Portable smoke test OK');
   } finally {
     clearTimeout(timer);

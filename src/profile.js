@@ -14,10 +14,15 @@ function dpapi(input, protect) {
     '$buffer = [IO.MemoryStream]::new()',
     '[Console]::OpenStandardInput().CopyTo($buffer)',
     "$context = [Text.Encoding]::UTF8.GetBytes('ARK-Update-Assistant/session/v1')",
-    '$result = [Security.Cryptography.ProtectedData]::' +
+    '$raw = $buffer.ToArray()',
+    'try { $result = [Security.Cryptography.ProtectedData]::' +
       (protect ? 'Protect' : 'Unprotect') +
-      '($buffer.ToArray(),$context,[Security.Cryptography.DataProtectionScope]::CurrentUser)',
-    '[Console]::OpenStandardOutput().Write($result,0,$result.Length)',
+      '($raw,$context,[Security.Cryptography.DataProtectionScope]::CurrentUser)',
+    '[Console]::OpenStandardOutput().Write($result,0,$result.Length) } finally {',
+    '[Array]::Clear($raw,0,$raw.Length)',
+    '[Array]::Clear($buffer.GetBuffer(),0,$buffer.Length)',
+    'if ($result) { [Array]::Clear($result,0,$result.Length) }',
+    '$buffer.Dispose() }',
   ].join(';');
   const proc = spawnSync(ps, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
     windowsHide: true,
