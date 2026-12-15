@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)　|　Steam 版《方舟：生存飞升》 · Windows x64
 
-**[下载 v0.7.3 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.3/ARK-Update-Assistant-v0.7.3-win-x64.zip)**　·　[更新说明与 SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.3)
+**[下载 v0.7.4 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.4/ARK-Update-Assistant-v0.7.4-win-x64.zip)**　·　[更新说明与 SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.4)
 
 Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源文件即使只改了一部分，更新时也可能需要额外空间来重建文件。助手会复用本地已有的数据块，下载缺少的部分，按顺序写回原文件。
 
@@ -11,11 +11,16 @@ Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源�
 ![v0.7.2 演示界面，左侧是下载、写入和校验进度，右侧是磁盘余量与建议预留](docs/guide-zh-plan.png)
 
 > [!WARNING]
-> **先备份存档。** 原地更新没有完整的游戏回滚副本。写入时断电或强制退出，可能需要用 Steam 修复或重新下载。v0.7.3 已通过模拟补丁和本机扫描测试，尚未用真实在线补丁完成端到端验证。
+> **先备份存档。** 原地更新没有完整的游戏回滚副本。写入时断电或强制退出，可能需要用 Steam 修复或重新下载。v0.7.4 已通过模拟补丁和本机扫描测试，尚未用真实在线补丁完成端到端验证。
 
-## v0.7.3 更新内容
+## v0.7.4 更新内容
 
-助手根据网络状况和可用内存，在 1 至 16 路之间调整下载并发。连接超时或服务器暂时异常时，会尝试更多 Steam 节点。遇到权限拒绝、限流或证书错误时会停止。安装文件夹可使用中文、括号等 Windows 合法字符。
+- **下载并发**　自动模式根据吞吐量和重试情况调整 1 至 16 路并发，避免首次连接慢导致连续降速。在「网络设置」中也可手动选择 4、8、12 或 16 路上限。可用内存不足时，两种模式都会降低并发。
+- **低速自动切换 CDN**　默认开启。采集至少 4 个样本、持续至少 12 秒且平均速度低于 1 MiB/s 时，用下一块需要下载的数据测试备用 HTTPS 节点。单个请求的速率比原节点基准高出 25% 以上才切换，结果可在「活动记录」查看。
+- **下载进度**　速度按最近 10 秒收到的已校验数据计算，排除本地缓存。剩余时间仅估算下载阶段。
+- **ARK-1109**　现在会显示 Steam 安装状态和具体操作建议。若为 StateFlags 1558，保持下载暂停，完全退出游戏和 Steam 后用在线模式重新检测。
+
+## 更新原理与空间占用
 
 写入时，助手为系统预留 2 GiB 可用内存，再用剩余部分的四分之一作为数据块暂存预算，按需分配。调度不再按操作数或依赖数拒绝补丁。超出预算的数据块暂存在游戏盘，临时文件在关闭后释放。磁盘余量随补丁规模在 256 MiB 至 2 GiB 之间调整。若更新途中可用内存大幅下降，可能需要更多临时空间。中断后请重新检测并恢复，部分数据块可能需要重新下载。
 
@@ -50,7 +55,7 @@ Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源�
 本版采用临时自签名，Windows 可能提示未知发布者。请勿导入测试证书或关闭系统防护。在下载目录打开 PowerShell，运行以下命令，与发布页的 `SHA256SUMS.txt` 比对。若不一致，请勿运行。
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.7.3-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.7.4-win-x64.zip -Algorithm SHA256
 ```
 
 退出游戏后，也可以在主页单独使用 **备份存档**，无需登录。每次创建新的 `ARK-Saves-时间戳-编号` 文件夹，复制 `ShooterGame\Saved` 下的地图、角色、部落、跨图数据、模组存档和配置，跳过顶层缓存、临时文件、日志和崩溃报告。助手逐文件比对 SHA-256 并写入 `backup.json`。校验只能确认副本与源文件一致，不能保证原存档能在游戏里载入。
@@ -88,6 +93,7 @@ Get-FileHash .\ARK-Update-Assistant-v0.7.3-win-x64.zip -Algorithm SHA256
 | --- | --- |
 | 没找到游戏，或找到多份安装 | 点 **选择游戏目录**，从已识别的路径中选一个，或浏览到 `steamapps\common` 下的游戏文件夹。选择仅本次有效。支持分盘安装，暂不支持符号链接或重定向目录。 |
 | Steam 有更新，助手却没有显示 | 默认模式需登录后查询公开版本。仅备用模式需要 Steam 预下载，遇到 ARK-1101 至 ARK-1104 可切回在线模式。首次安装、非公开分支和文件归属冲突请用 Steam 处理。 |
+| `ARK-1109` | 查看提示中的 StateFlags。若为 1558，保持暂停，完全退出 Steam 和游戏后用在线模式重新检测。若仍被拦截，按提示在 Steam 检查安装。请勿手动修改安装记录。 |
 | 空间不足，或提示 `ARK-2001` | 打开 **缓存管理** 预览可释放空间。确认后仅清理已完成补丁中通过校验的缓存块。当前任务、恢复数据、备份及未知文件保留。若备份也放在游戏盘，请另留空间。 |
 | 在线清单不匹配 | 查看 **清单对照** 和 **活动记录**。3201 请稍后重试。3202–3204 请重新在线检查，备用模式可让 Steam 重新准备更新。3205、3206 请用 Steam 验证文件。3207 表示无法获取旧清单，请核对账号权限或切换备用方案。 |
 | 写入时中断 | 保持游戏和 Steam 关闭，用同一版本助手重新检测并尝试 **恢复更新**。若清单变化、恢复失败或旧版写入未完成，请用 Steam 验证游戏完整性。 |
@@ -113,7 +119,7 @@ Get-FileHash .\ARK-Update-Assistant-v0.7.3-win-x64.zip -Algorithm SHA256
 
 ## 技术资料
 
-[文件写入保护与清单校验（v0.7.0 引入）](docs/HARDENING.md) · [文件变更与中断恢复](docs/STRUCTURAL.md) · [v0.7.3 更新说明](docs/RELEASE.md)
+[文件写入保护与清单校验（v0.7.0 引入）](docs/HARDENING.md) · [文件变更与中断恢复](docs/STRUCTURAL.md) · [v0.7.4 更新说明](docs/RELEASE.md)
 
 <details>
 <summary>空间计算、文件处理和本机数据位置</summary>
@@ -137,14 +143,14 @@ npm test
 npm start
 ```
 
-退出助手后，以下命令依次审计依赖、测试界面、构建单文件程序、在临时目录验证程序并打包。输出在 `dist/v0.7.3` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
+退出助手后，以下命令依次审计依赖、测试界面、构建单文件程序、在临时目录验证程序并打包。输出在 `dist/v0.7.4` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
 
 ```powershell
 npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.7.3
+node tools/provenance.js dist/v0.7.4
 ```
 
 </details>

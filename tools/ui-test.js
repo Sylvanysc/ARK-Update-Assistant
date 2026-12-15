@@ -183,6 +183,10 @@ async function captureDialog(dialog, path) {
     }
     await settings.click();
     assert.equal(await page.getByText('跟随系统', { exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('#parallel').inputValue(),'0');
+    assert(await page.locator('#slowSwitch').isChecked());
+    await page.locator('#parallel').selectOption('8');
+    await page.locator('#slowSwitch').uncheck();
     await page.getByText('手动指定', { exact: true }).click();
     await page.locator('#proxyAddress').fill('http://user:pass@example.invalid');
     await page.getByText('保存网络设置').click();
@@ -192,7 +196,13 @@ async function captureDialog(dialog, path) {
     await page.getByText('保存网络设置').click();
     await page.locator('#modal').waitFor({ state: 'hidden' });
     assert.equal(db.network().mode, 'manual');
+    assert.equal(db.network().parallel,8);
+    assert.equal(db.network().slowSwitch,false);
     await settings.click();
+    assert.equal(await page.locator('#parallel').inputValue(),'8');
+    assert(!await page.locator('#slowSwitch').isChecked());
+    await page.locator('#parallel').selectOption('0');
+    await page.locator('#slowSwitch').check();
     await captureDialog(page.locator('#modal'), shot('network.png'));
     for (const [label, mode] of [
       ['直连', 'direct'],
@@ -202,6 +212,8 @@ async function captureDialog(dialog, path) {
       await page.getByText('保存网络设置').click();
       await page.locator('#modal').waitFor({ state: 'hidden' });
       assert.equal(db.network().mode, mode);
+      assert.equal(db.network().parallel,undefined);
+      assert.equal(db.network().slowSwitch,undefined);
       if (mode === 'direct') {
         await settings.click();
         await page.locator('#httpChunks').check();
@@ -470,10 +482,24 @@ async function captureDialog(dialog, path) {
     await page.waitForFunction(() => document.querySelectorAll('#depots tr').length === 12);
     assert.match(await page.locator('#spaceHint').innerText(), /64\.0 MiB.*128\.0 MiB/);
     await english('#spaceHint');
+    c.state.phase='blocked';
+    c.state.diagnostic={stage:'检测安装',code:'ARK-1109'};
+    c.state.install.flags=1558;
+    c.state.message='Steam 已暂停更新。请保持暂停，完全退出 Steam 和游戏后重新检测。';
+    await page.waitForFunction(()=>document.querySelector('#message').textContent.includes('StateFlags 1558'));
+    await english('#message');
+    c.state.diagnostic=null;
+    c.state.totals.download=120*2**20;
+    c.state.speed=2**20;
+    c.state.done.download=0;
+    c.state.network.parallel=12;
     c.state.phase = 'download';
     c.state.downloadWindow = 10;
     await page.waitForFunction(()=>document.querySelector('#hint').textContent.includes('Download concurrency limit 10'));
     await english('#hint');
+    assert.match(await page.locator('#hint').innerText(), /Manual limit 12.*Download ETA 2 min/);
+    delete c.state.network.parallel;
+    c.state.speed=0;
     delete c.state.downloadWindow;
     c.state.phase = 'ready';
     await page.waitForFunction(()=>!document.querySelector('#hint').textContent.includes('Download concurrency limit'));

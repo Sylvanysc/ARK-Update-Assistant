@@ -27,7 +27,11 @@ function endpoint(raw) {
 }
 function normalize(value) {
   check(['system', 'direct', 'manual'].includes(value?.mode), '请选择有效的网络模式。');
-  return { mode: value.mode, address: value.mode === 'manual' ? endpoint(value.address?.trim()) : '',
+  check(value.parallel===undefined || [0,4,8,12,16].includes(value.parallel), '请选择有效的下载并发数。');
+  check(value.slowSwitch===undefined || typeof value.slowSwitch==='boolean','请选择有效的节点切换设置。');
+  return { ...(value.parallel ? {parallel:value.parallel} : {}),
+    ...(value.slowSwitch===false ? {slowSwitch:false} : {}),
+    mode: value.mode, address: value.mode === 'manual' ? endpoint(value.address?.trim()) : '',
     ...(value.mode==='direct' && value.httpChunks===true ? {httpChunks:true} : {}) };
 }
 function windows() {

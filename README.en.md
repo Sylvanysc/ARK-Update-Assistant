@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　ARK: Survival Ascended on Steam · Windows x64
 
-**[Download v0.7.3 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.3/ARK-Update-Assistant-v0.7.3-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.3)
+**[Download v0.7.4 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.4/ARK-Update-Assistant-v0.7.4-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.4)
 
 Why does Steam need so much free space for a small download? Even a small patch can require room to rebuild a large game archive. ARK Update Assistant reuses data already on disk, downloads missing chunks and writes them back to existing files in place.
 
@@ -11,11 +11,16 @@ In the demo below, the assistant downloads **1.70 GiB** and writes **188 GiB** i
 ![v0.7.2 sample plan showing download, write and verification progress alongside free space and the recommended reserve](docs/guide-en-plan.png)
 
 > [!WARNING]
-> **Back up your saves first.** In-place updates do not keep a full rollback copy. A power loss or forced shutdown may require a repair or a fresh download through Steam. Local scans and simulated patches passed on v0.7.3. A live Steam patch has yet to be tested end to end on this version.
+> **Back up your saves first.** In-place updates do not keep a full rollback copy. A power loss or forced shutdown may require a repair or a fresh download through Steam. Local scans and simulated patches passed on v0.7.4. A live Steam patch has yet to be tested end to end on this version.
 
-## What’s new in v0.7.3
+## What’s new in v0.7.4
 
-The assistant adjusts between 1 and 16 parallel downloads based on network conditions and available RAM. It tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
+- **Parallel downloads** · Auto uses throughput and retries to adjust between 1 and 16 requests. A slow first response no longer forces repeated reductions. In **Network settings**, choose a manual limit of 4, 8, 12 or 16. Low memory can reduce either limit.
+- **Automatic CDN switching** · If throughput stays below 1 MiB/s for at least 12 seconds over four or more samples, the assistant can try the next required chunk on another HTTPS server. It switches only when that request is over 25% faster than the baseline. See Activity for the result. This option is on by default.
+- **Download progress** · Speed uses the last 10 seconds of verified network data, excluding local cache hits. The ETA covers downloads only.
+- **ARK-1109** · The assistant now shows Steam’s installation state and specific next steps. For StateFlags 1558, keep the download paused, exit Steam and ARK completely, then rescan in online mode.
+
+## How updates work
 
 The assistant leaves 2 GiB of available RAM for the system and budgets a quarter of the remainder for temporary blocks, allocated on demand. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
 
@@ -50,7 +55,7 @@ Select **Try demo → Preview QR screen → Simulate approval → Simulate backu
 This build uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Run this command in PowerShell from the download folder and compare the result with `SHA256SUMS.txt` on the release page. If they differ, do not run the file.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.7.3-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.7.4-win-x64.zip -Algorithm SHA256
 ```
 
 You can also close ARK and use **Back up saves** without signing in. Each backup creates a separate `ARK-Saves-<timestamp>-<id>` folder with maps, characters, tribes, transfers, mod saves and settings from `ShooterGame\Saved`. Top-level caches, temporary files, logs and crash reports are skipped. The assistant checks SHA-256 hashes and records them in `backup.json`. This verifies that the copy matches its source. It cannot tell whether the original save loads in ARK.
@@ -65,6 +70,7 @@ You can also close ARK and use **Back up saves** without signing in. Each backup
 | --- | --- |
 | ARK is missing or several copies were found | Click **Choose game folder**. Select a detected install or browse to the game folder under `steamapps\common`. This choice lasts for one session. Libraries on separate drives are supported. Symlinks and redirected folders are unsupported. |
 | Steam shows an update but the assistant does not | Sign in to check the public build. Only fallback mode needs a queued update. For ARK-1101 through ARK-1104, try online mode. Use Steam for first installs, non-public branches and file ownership conflicts. |
+| `ARK-1109` | Check the displayed StateFlags. For 1558, keep the update paused, fully exit Steam and ARK, then rescan in online mode. If still blocked, follow the prompt in Steam. Do not edit the installation record. |
 | Low space or `ARK-2001` | **Manage cache** previews space you can reclaim. Confirm to remove verified chunks from completed patches. Active tasks, recovery data, backups and unknown files are preserved. Allow extra space if your save backup goes on the game drive. |
 | Sign-in fails with `ARK-3001` or `3002` | `3001` is a general sign-in failure. `3002` indicates a sign-in directory issue. Check Steam security prompts. Use **Network check** to inspect both directories. If you do not use a proxy, try Direct from the status bar gear or a mobile hotspot. |
 | No HTTPS servers or interrupted download | `3102` means no eligible servers. `3103` indicates an invalid directory response. Try another trusted connection and rescan the same plan to reuse verified chunks. |
@@ -93,7 +99,7 @@ Keep sign-in QR codes, verification codes, tokens, console links, saves, full co
 
 ## Technical reference
 
-[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.7.3 release notes](docs/RELEASE.md)
+[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.7.4 release notes](docs/RELEASE.md)
 
 <details>
 <summary>Disk space, file handling and local data</summary>
@@ -124,10 +130,10 @@ npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.7.3
+node tools/provenance.js dist/v0.7.4
 ```
 
-The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.7.3`.
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.7.4`.
 
 </details>
 

@@ -166,6 +166,22 @@ function networkSettings() {
   compat.append(httpChunks,document.createTextNode(tr('允许 HTTP 备用下载（仅限直连）')));
   const explanation=element('p','仅 HTTPS 数据节点连接失败时尝试免令牌的加密数据块。HTTP 会暴露请求路径，可能被干扰。登录和清单始终加密。','methodHint');
   $('content').append(compat,explanation);
+  const transfer=element('div','','transferSettings');
+  const parallel=element('select',''), parallelLabel=element('label','下载并发');
+  parallel.id=parallelLabel.htmlFor='parallel';
+  for (const n of [0,4,8,12,16]) {
+    const option=element('option',n?String(n):'自动');
+    option.value=String(n);
+    parallel.append(option);
+  }
+  parallel.value=String(current.parallel||0);
+  const slowLabel=element('label',''), slowSwitch=element('input','');
+  slowSwitch.id='slowSwitch';
+  slowSwitch.type='checkbox';
+  slowSwitch.checked=current.slowSwitch!==false;
+  slowLabel.append(slowSwitch,document.createTextNode(tr('低速时自动切换 CDN 节点')));
+  transfer.append(parallelLabel,parallel,slowLabel);
+  $('content').append(transfer,element('p','自动模式按网速和重试情况调整。内存不足时也会降低手动并发。持续低速时，仅切换到明显更快的 HTTPS 节点。','methodHint'));
   const hints = {
     system:
       '优先读取 Windows 的自动配置脚本或已启用的代理。未设置时读取 HTTPS_PROXY、HTTP_PROXY，没有代理则直连。',
@@ -201,7 +217,8 @@ function networkSettings() {
       const res = await fetch('/network', {
         method: 'POST',
         headers: { 'X-ARK-Page': token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, address: mode === 'manual' ? input.value.trim() : '', httpChunks:mode==='direct' && httpChunks.checked }),
+        body: JSON.stringify({ mode, address: mode === 'manual' ? input.value.trim() : '', httpChunks:mode==='direct' && httpChunks.checked,
+          parallel:Number(parallel.value),slowSwitch:slowSwitch.checked }),
       });
       if (!res.ok) throw Error();
       actual = await res.json();
@@ -419,6 +436,7 @@ function feedback(experience = false) {
   const count = n=>Number.isSafeInteger(n)?n:'—';
   const summary = sharing ? tr('助手版本')+'  '+version : [
     tr('助手版本')+'  '+version, tr('发生阶段')+'  '+stage, tr('错误代码')+'  '+code,
+    ...(code==='ARK-1109'?['StateFlags  '+count(actual.install?.flags)]:[]),
     'Windows x64',tr('游戏库数量')+'  '+count(actual.prep?.libraries),
     tr('跳过异常库')+'  '+count(actual.prep?.skipped),
     tr('已安装内容库')+'  '+count(actual.install?.depots?.length),
@@ -759,7 +777,8 @@ function paint(s) {
   const redirect = p === 'blocked' && s.diagnostic?.code === 'INSTALL_REDIRECT';
   text('title', redirect ? '不支持重定向安装路径' :
     s.paused ? '下载已暂停' : s.recovery && p === 'ready' ? '继续未完成的更新' : titles[p]);
-  text('message', s.diagnostic?.code==='ARK-1099'?'无法完成扫描，请重新检测或选择游戏目录。仍然失败时，请在反馈中补充操作步骤。':s.message);
+  text('message', s.diagnostic?.code==='ARK-1099'?'无法完成扫描，请重新检测或选择游戏目录。仍然失败时，请在反馈中补充操作步骤。':
+    s.diagnostic?.code==='ARK-1109' ? tr(s.message)+' · StateFlags '+(g?.flags??'—') : s.message);
   text('version', g ? tr('版本') + ' ' + tr(g.build) + (g.build !== g.target ? ' → ' + tr(g.target) : '') : '版本未知');
   text(
     'steam',
@@ -875,7 +894,10 @@ function paint(s) {
   text(
     'hint',
     p === 'download' && s.downloadWindow
-      ? tr('下载并发上限') + ' ' + s.downloadWindow + ' · ' + tr('根据网络和可用内存自动调整')
+      ? tr('下载并发上限') + ' ' + s.downloadWindow + ' · ' +
+        (s.network?.parallel ? tr('手动设置')+' '+s.network.parallel : tr('根据网络和可用内存自动调整')) +
+        (!s.paused && s.speed>0 && t?.download>d.download ?
+          ' · '+tr('预计下载剩余')+' '+Math.ceil((t.download-d.download)/s.speed/60)+' '+tr('分钟') : '')
       : p === 'old'
       ? tr('旧文件检查') + ' ' + Math.floor((100 * (d.old || 0)) / (t.old || 1)) + '%'
       : p === 'current'

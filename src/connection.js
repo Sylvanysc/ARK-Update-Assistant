@@ -3,7 +3,7 @@ require('./quiet');
 const SteamUser = require('steam-user');
 const { LoginSession, EAuthTokenPlatformType } = require('steam-session');
 const QR = require('qrcode');
-const { check, APP } = require('./local');
+const { check, APP, sha } = require('./local');
 const { codeOf, diagnostic } = require('./diagnostics');
 const { passwordLogin } = require('./password');
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -350,7 +350,8 @@ async function fetchManifest(client,d,gate){
   await gate();
   return {manifest:m,hash:remoteHash};
 }
-function downloader(user, { report = () => {}, wait = delay } = {}) {
+function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
+  now = () => performance.now(), paused = () => false, pauseEpoch = () => 0 } = {}) {
   const pools = new Map();
   async function load(node, d, hash) {
     const get = async () =>
@@ -380,7 +381,64 @@ function downloader(user, { report = () => {}, wait = delay } = {}) {
       throw e;
     }
   }
-  return async function fetchChunk(d, hash, length, onRetry = () => {}) {
+  // Measure aggregate compressed throughput, and keep per-request time for
+  // comparison with a challenger. A trial consumes one *needed* chunk.
+  function observe(pool,node,generation,start,bytes) {
+    if (!slowSwitch || !bytes || pool.cursor!==generation || pool.testing || paused()) return;
+    const at=now();
+    if (at < (pool.nextTest||0)) return;
+    if (!pool.stats || pool.stats.node!==node || start-pool.stats.last>5000)
+      pool.stats={node,start,last:at,bytes:0,ms:0,n:0};
+    const s=pool.stats;
+    s.bytes+=bytes;
+    s.ms+=Math.max(1,at-start);
+    s.n++;s.last=at;
+    const elapsed=at-s.start;
+    if (elapsed>=12000 && s.n>=4) {
+      if (s.bytes*1000/elapsed < 1024**2) pool.challenge={node,epoch:pauseEpoch(),rate:s.bytes/s.ms};
+      pool.stats=null;
+    }
+  }
+  async function compare(pool,d,hash,length,bytes) {
+    const current=pool.challenge, generation=pool.cursor;
+    pool.testing=true;pool.challenge=null;
+    try {
+      if (pool.nodes.length===1 && user.alternateServers && !pool.expanded) {
+        pool.expanding ??= alternates(user,d,pool.nodes);
+        const extra=await pool.expanding;
+        if (!pool.expanded) {pool.nodes.push(...extra);pool.expanded=true;}
+      }
+      if (pool.nodes.length<2 || generation!==pool.cursor || current.epoch!==pauseEpoch() || pool.failure || pool.reason ||
+          paused() || user.cancelled?.()) return;
+      pool.trials=(pool.trials||0)+1;
+      const offset=1+(pool.trials-1)%(pool.nodes.length-1);
+      const index=(generation+offset)%pool.nodes.length, candidate=pool.nodes[index];
+      report('当前节点持续低速，正在比较备用 HTTPS 节点。');
+      const start=now();
+      const buf=await load(candidate,d,hash);
+      const elapsed=Math.max(1,now()-start);
+      check(buf?.length===length && sha(buf)===hash,'下载块校验失败');
+      if (pool.failure) throw pool.failure;
+      if (pool.cursor===generation && current.epoch===pauseEpoch() && !pool.reason && !paused() && !user.cancelled?.()) {
+        candidate.ready=true;
+        if (bytes/elapsed > current.rate*1.25) {
+          const next=(generation+1)%pool.nodes.length;
+          [pool.nodes[next],pool.nodes[index]]=[candidate,pool.nodes[next]];
+          pool.cursor++;pool.trials=0;
+          report('已切换到较快的 HTTPS 下载节点。');
+        } else report('备用节点未明显提速，继续使用原节点。');
+      }
+      return buf;
+    } catch(e) {
+      if (!retryable(e)) {pool.failure=e;throw e;}
+      report('备用节点暂时不可用，继续使用原节点。');
+    } finally {
+      pool.stats=null;
+      pool.testing=false;
+      pool.nextTest=now()+30000;
+    }
+  }
+  return async function fetchChunk(d, hash, length, onRetry = () => {}, compressed = 0) {
     const id = d.owner + ':' + d.id;
     if (!pools.has(id)) pools.set(id, discover(user, d).catch(e=>{
       if(e.code==='ARK-3102' && user.httpChunks===true)return {reason:e};
@@ -388,6 +446,17 @@ function downloader(user, { report = () => {}, wait = delay } = {}) {
     }));
     const pool = await pools.get(id);
     if(pool.reason)return backup(pool,d,hash,length,pool.reason);
+    if (pool.failure) throw pool.failure;
+    const epoch=pauseEpoch();
+    if (pool.epoch!==epoch) {
+      pool.stats=pool.challenge=null;
+      pool.epoch=epoch;
+    }
+    if (slowSwitch && pool.challenge && !pool.testing && compressed && length &&
+        pool.challenge.node===pool.nodes[pool.cursor%pool.nodes.length] && !paused() && !user.cancelled?.()) {
+      const result=await compare(pool,d,hash,length,compressed);
+      if (result) return result;
+    }
     const started = Date.now();
     for (let attempt = 1; ; attempt++) {
       if (user.cancelled?.()) throw Error('已取消任务，保留已下载的数据块。');
@@ -409,9 +478,13 @@ function downloader(user, { report = () => {}, wait = delay } = {}) {
             }
           }
           await node.probe;
+          if (user.cancelled?.()) throw Error('已取消任务，保留已下载的数据块。');
         }
         if (pool.failure) throw pool.failure;
-        return await load(node, d, hash);
+        const start=now();
+        const result=await load(node,d,hash);
+        if (epoch===pauseEpoch()) observe(pool,node,generation,start,compressed);
+        return result;
       } catch (e) {
         if(!retryable(e)) {
           pool.failure=e;
@@ -440,6 +513,7 @@ function downloader(user, { report = () => {}, wait = delay } = {}) {
           }
         }
         if (pool.cursor === generation) {
+          pool.stats=pool.challenge=null;
           pool.cursor++;
           report(
             '内容库 ' +

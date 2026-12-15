@@ -213,6 +213,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     let baseInfo;
     s.catalog = localCatalog(g, info => { baseInfo=info; });
     s.install = {
+      flags: Number.isSafeInteger(g.flags) ? g.flags : null,
       build: g.build,
       target: g.target,
       size: g.size,
@@ -224,11 +225,14 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     L.installPath(g.root, true);
     s.gameRoot = g.root;
     if (s.mode==='online') {
-      online.eligible(g);
+      online.eligible(g,s.steam.steam);
       s.prep.pending=false;
       s.install.target=g.build;
+      if (g.flags===1558) return phase('online','检测到已暂停的 Steam 更新。登录后将核对官方清单，写入前还会检查文件锁和原文件。');
       return phase('online','无需在 Steam 预下载。退出游戏和 Steam 后登录，获取官方清单并计算所需空间。');
     }
+    check(!(g.flags & (16|131072|262144|2097152|4194304)),
+      'Steam 标记文件已锁定或正在处理。请退出 Steam 后切回在线规划并重新检测。','ARK-1109');
     if (!g.pending) {
       if (g.flags !== 4) {
         s.diagnostic = diagnostic('scan',{code:'ARK-1109'});
@@ -300,7 +304,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           if (s.trace.length > 80) s.trace.shift();
         }
       }
-      if (now - t >= 1000) {
+      if (type!=='download' && now - t >= 1000) {
         s.speed = ((s.done[type] - prev) * 1000) / (now - t);
         t = now;
         prev = s.done[type];
@@ -335,7 +339,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
     fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
     let guard, finalGuard, scratchFile;
-    ctx = { cancel: false, paused: false, get language() { return s.language; } };
+    ctx = { cancel: false, paused: false, pauseEpoch:0, get language() { return s.language; } };
     try {
       let txInfo;
       if (!direct) txInfo=transaction();
@@ -428,12 +432,24 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       const apps = await net.checkedMetadata(client,g,jobs,gate);
       if (!direct) await net.verifyManifests(client, layout.manifestChecks(jobs,plan.witnesses), gate);
       s.catalog = await enrichCatalog(s.catalog, g.depots, apps, client);
-      const fetch = net.downloader(client, { report: log });
+      const fetch = net.downloader(client, {
+        report:log, slowSwitch:config.slowSwitch!==false, paused:()=>s.paused, pauseEpoch:()=>ctx?.pauseEpoch,
+      });
       await gate();
       phase('download', '正在下载并校验增量数据。');
+      const downloaded=counter('download'), rate=E.downloadMeter();
+      ctx.resetRate=()=>{ s.speed=rate(0,true); };
+      const tick=setInterval(()=>{ s.speed=rate(0,s.paused); },1000);
       try {
-        await E.prefetch(g,jobs,fetch,counter('download'),gate,n=>{ s.downloadWindow=n; });
-      } finally { delete s.downloadWindow; }
+        await E.prefetch(g,jobs,fetch,(n,d,file,received)=>{
+          downloaded(n,d,file);
+          s.speed=rate(received,s.paused);
+        },gate,n=>{ s.downloadWindow=n; },config);
+      } finally {
+        delete ctx.resetRate;
+        clearInterval(tick);
+        delete s.downloadWindow;
+      }
       await gate();
       s.depot = null;
       E.checkIdle(g);
@@ -583,6 +599,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
     if (key === 'pause' && s.phase === 'download' && ctx) {
       ctx.paused = s.paused = !ctx.paused;
+      ctx.pauseEpoch++;
+      ctx.resetRate?.();
       log(s.paused ? '暂停派发新下载，等待在途数据块完成。' : '继续下载。');
       return;
     }

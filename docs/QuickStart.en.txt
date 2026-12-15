@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · v0.7.3 local test build
+ARK Update Assistant · Windows x64 · v0.7.4 local test build
 https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
@@ -20,7 +20,10 @@ ARK-3207 means the previous manifest could not be retrieved. Check account acces
 Installation and recovery
 
 Expand Update readiness to inspect each check. Choose game folder offers detected installations first. Use Browse for another folder to open the Windows picker. If multiple copies are found, select an installation or choose the ARK folder under steamapps / common. This choice lasts for one session. Redirected paths and symbolic links remain unsupported.
-The assistant adjusts between 1 and 16 parallel downloads based on network conditions and available RAM. It tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
+In Network settings choose Auto (default, 1–16) or a manual limit of 4, 8, 12 or 16 parallel downloads. Low memory can reduce either limit. Speed uses verified compressed bytes received in the last 10 seconds, excluding cache hits. The ETA covers downloads only.
+Automatic switching is on by default. If throughput stays below 1 MiB/s with enough samples, the next required chunk tests an alternate HTTPS server. It must be over 25% faster to switch. See Activity for results.
+For ARK-1109, check StateFlags. For 1558, keep downloads paused, exit Steam and the game completely and rescan in online mode. Back up saves before confirming. Never edit the installation record. If still blocked, follow the prompt in Steam.
+The assistant tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
 
 The assistant leaves 2 GiB of available RAM for the system and budgets a quarter of the remainder for temporary blocks, allocated on demand. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
 For ARK-2003, check game drive permissions and free space. ARK-2006 means temporary data failed verification. Keep the game closed. Check the disk and rescan to resume, or verify game files in Steam.

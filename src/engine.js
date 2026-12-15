@@ -260,40 +260,73 @@ function cached(g, j, op) {
   const b = fs.readFileSync(p);
   return sha(b) === op.sha ? b : null;
 }
-// Start conservatively. Increase the window on fast verified network results,
-// halve it on congestion, and drain in-flight transfers before returning an error.
-async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}) {
+// Rolling compressed bytes/s. A timer can expire samples even if a CDN stalls.
+function downloadMeter(now=()=>performance.now()) {
+  let start=now(), total=0;
+  const samples=[];
+  return (received=0,paused=false)=>{
+    const at=now();
+    if (paused) {
+      samples.length=0;
+      total=0;
+      start=at;
+      return 0;
+    }
+    if (received) {
+      samples.push({at,received});
+      total+=received;
+    }
+    while (samples.length && samples[0].at<=at-10000) total-=samples.shift().received;
+    return total*1000/Math.min(10000,Math.max(1000,at-start));
+  };
+}
+
+// Use verified network completions, not individual latency or local cache hits.
+// Multiple workers may have waited for the very same initial server probe.
+async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, options={}) {
   const capacity = () => Math.max(1, Math.min(16, Math.floor((os.freemem()-GiB)/(128*2**20)) || 1));
+  const manual=options.parallel || 0, now=options.now || (()=>performance.now());
   for (const j of jobs) {
     folder(path.join(g.work, String(j.d.id)));
     const iter = j.downloads.values();
-    let limit = Math.min(4,capacity()), streak=0, cooldown=0, error;
-    const slow = () => {
-      limit = Math.max(1,Math.floor(limit/2));
-      cooldown = 16;
-      streak = 0;
-    };
+    let target=manual || 4, limit=Math.min(target,capacity()), error;
+    let start=now(), count=0, retries=0, bytes=0, previous=0, declines=0;
+    function sample(size,retried) {
+      const time=now(), elapsed=time-start;
+      count++; bytes+=size;
+      if (retried) retries++;
+      if (!manual && (retries>=Math.max(2,Math.ceil(limit/2)) || count>=Math.max(4,2*limit) || (count>=2 && elapsed>=8000))) {
+        const rate=bytes/Math.max(1,elapsed);
+        declines=elapsed>1000 && previous && rate<previous*0.65 ? declines+1 : 0;
+        if (retries>=2 && retries*4>=count) {
+          target=Math.max(1,Math.floor(limit/2));
+          declines=0;
+        } else if (declines>=2) {
+          target=Math.max(4,limit-2);
+          declines=0;
+        } else if (!retries && !declines) {
+          // Probe upward even when successful chunks take several seconds.
+          target=Math.min(16,limit+2);
+        }
+        previous=elapsed>1000 ? rate : 0;
+        start=time;count=0;bytes=0;retries=0;
+      }
+      limit=Math.min(target,capacity());
+    }
     async function transfer(op) {
       await gate();
       if (error) return;
       step(0,j.d,op.file);
+      let received=0;
       if (!cached(g,j,op)) {
-        const start = performance.now();
-        let retried = false;
-        const buf = await fetch(j.d,op.sha,op.len,()=>{ retried=true; slow(); });
-        const ms = performance.now()-start;
+        let retried=false;
+        const buf=await fetch(j.d,op.sha,op.len,()=>{retried=true;},op.compressed);
         check(buf.length === op.len && sha(buf) === op.sha, '下载块校验失败');
         atomic(cacheFile(g,j,op),buf);
-        if (!retried && ms>8000) slow();
-        else if (cooldown) cooldown--;
-        else if (ms>2500) streak=0;
-        else if (++streak >= 2*limit) {
-          limit = Math.min(limit+2,16);
-          streak = 0;
-        }
-        limit = Math.min(limit,capacity());
+        received=op.compressed;
+        sample(received,retried);
       }
-      step(op.compressed,j.d,op.file);
+      step(op.compressed,j.d,op.file,received);
     }
     await new Promise(resolve => {
       let active=0, exhausted=false, last=0;
@@ -585,6 +618,7 @@ module.exports = {
   validateSource,
   verifyOld,
   prefetch,
+  downloadMeter,
   cacheSize,
   writeJob,
   verifyNew,

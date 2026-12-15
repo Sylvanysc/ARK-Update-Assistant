@@ -184,6 +184,32 @@ test('legitimate ACF field ordering is preserved and a matching unrelated sectio
   assert(saved.includes(extra));assert.equal(L.parse(saved).depots[0].old,target);
   assert.equal(read(base),'BBB');
 });
+function paused1558(t) {
+  const setup=fixture(t),{g}=setup;
+  g.text=g.text.replace('"StateFlags" "4"','"StateFlags" "1558" "TargetBuildID" "25338022"');
+  Object.assign(g,L.parse(g.text));
+  fs.writeFileSync(g.file,g.text);
+  return setup;
+}
+test('1558 waits for Steam exit and checks official manifests before a confirmed patch',async t=>{
+  const {g,s,run,read}=paused1558(t);
+  L.client.mock.mockImplementation(()=>({steam:true,game:false}));
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');
+  assert.equal(s.install.flags,1558);assert.match(s.message,/退出 Steam/);
+  L.client.mock.mockImplementation(()=>({steam:false,game:false}));
+  await run('scan');assert.equal(s.phase,'online',s.message);
+  await run('start');assert.equal(s.phase,'review',s.message);
+  assert.equal(read(base),'AAA');assert.equal(fs.readFileSync(g.file,'utf8'),g.text);
+  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(read(base),'BBB');assert.equal(L.parse(fs.readFileSync(g.file,'utf8')).flags,4);
+});
+test('1558 cannot bypass a failed old-file hash or commit an invalid patch',async t=>{
+  const {g,s,run,read}=paused1558(t);
+  fs.writeFileSync(path.join(g.root,base+'.bin'),'XYZ');
+  await run('scan');await run('start');assert.equal(s.phase,'review',s.message);
+  await run('confirm-skip');assert.equal(s.diagnostic.code,'ARK-4001');
+  assert.equal(read(base),'XYZ');assert.equal(fs.readFileSync(g.file,'utf8'),g.text);
+});
 function diskPlan(t) {
   const setup=fixture(t);
   const {g,client}=setup;

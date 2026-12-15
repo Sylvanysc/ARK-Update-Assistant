@@ -7,13 +7,27 @@ const E = require('./engine');
 const net = require('./connection');
 const {publicPlan} = require('./manifest-check');
 
-function eligible(g) {
+function eligible(g, steamRunning=false) {
   check(g.branch === 'public', '在线规划仅支持 Steam 公开分支。','ARK-1105');
-  check((g.flags & 4) && !(g.flags & (1|16|128|131072|262144|524288|1048576)) &&
-    /^[1-9]\d{0,19}$/.test(g.build) && g.depots.every(d =>
-      Number.isSafeInteger(d.id) && d.id>0 && /^[1-9]\d{0,19}$/.test(d.old) &&
-      BigInt(d.old)<=0xffffffffffffffffn),
-    'Steam 报告安装状态异常，请先在客户端检查游戏。','ARK-1109');
+  const flags=g.flags;
+  check(Number.isSafeInteger(flags) && flags>0 && flags<=0xffffffff && (flags&4) &&
+    !(flags & (1|8|128|2048)),
+    'Steam 未确认游戏安装完整，请在客户端检查安装或验证文件。','ARK-1109');
+  // Only this specific paused update may proceed with DataLocked. The online
+  // path also rechecks Steam exit, the ACF, file locks and source hashes.
+  if (flags===1558) {
+    check(!steamRunning,'Steam 已暂停更新。请保持暂停，完全退出 Steam 和游戏后重新检测。','ARK-1109');
+  } else {
+    check(!(flags&16),'Steam 标记游戏数据已锁定，请在客户端检查安装状态。','ARK-1109');
+  }
+  check(!(flags & (131072|262144|2097152|4194304)) &&
+    (!(flags & (524288|1048576)) || (flags&512)),
+    'Steam 仍在处理游戏文件。请等待操作完成，暂停下载并退出 Steam 后重新检测。','ARK-1109');
+  check(/^[1-9]\d{0,19}$/.test(g.build),'安装版本号无效，请在 Steam 检查游戏安装。','ARK-1109');
+  check(g.depots.length && g.depots.every(d =>
+    Number.isSafeInteger(d.id) && d.id>0 && /^[1-9]\d{0,19}$/.test(d.old) &&
+    BigInt(d.old)<=0xffffffffffffffffn),
+    '已安装内容库的编号或清单无效，请在 Steam 验证游戏文件。','ARK-1109');
 }
 
 async function previous(client,d,gate) {
