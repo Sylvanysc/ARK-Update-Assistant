@@ -62,7 +62,7 @@ test('missing installation, authorization cancellation and cleanup', async (t) =
         display('mock-qr');
       }),
   );
-  c.action('scan');
+  c.action('scan-legacy');
   await wait();
   assert.equal(c.state.phase, 'ready');
   assert.throws(() => c.action('start-remember'), /安全声明/);

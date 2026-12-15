@@ -48,7 +48,8 @@ function parse(text) {
     build = get('buildid'),
     rawTarget = get('TargetBuildID');
   check(
-    dir && /^[a-z0-9 _.-]+$/i.test(dir) && !dir.includes('..') && !/[. ]$/.test(dir),
+    dir && !/[\\/:*?"<>|\x00-\x1f]/.test(dir) && !/[. ]$/.test(dir) &&
+      !/^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]) *(?:\.|$)/i.test(dir),
     '安装文件夹名无效',
   );
   const target = rawTarget && rawTarget !== '0' ? rawTarget : build;

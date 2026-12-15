@@ -1,9 +1,11 @@
 'use strict';
+const os = require('node:os');
 const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
 const { check, plain, installPath, folder, confined, sha, atomic, parse } = require('./local');
-const { fingerprint, loadManifest, buildPlan, schedule } = require('./plan');
+const { fingerprint, loadManifest, buildPlan } = require('./plan');
+const scratch = require('./stash');
 const { guardFiles } = require('./guard');
 const GiB = 2 ** 30;
 const add = (items, map) => items.reduce((t, v) => t + map(v), 0);
@@ -69,15 +71,22 @@ function makeJob(d, oldM, newM) {
     verify: add(plan.files, (f) => f.size) + add(layout, row => row.to ? row.size : 0),
     grow: extra + add(plan.files, (f) => Math.max(0, f.size - f.oldSize)),
   };
-  // Check the complete graph before login or any modification, including later depots.
-  const { peak } = schedule(plan);
-  return { d, plan, layout, ownership: [...new Set([...old, ...next].map(f => f.filename.toLowerCase()))], peak, sourceHash: fingerprint(oldM), targetHash: fingerprint(newM), downloads, counts, size: add(next, (f) => f.size) };
+  // Check the complete graph before any modification, including later depots.
+  const estimate = scratch.estimate(plan);
+  return { d, plan, layout, ownership: [...new Set([...old, ...next].map(f => f.filename.toLowerCase()))], ...estimate, sourceHash: fingerprint(oldM), targetHash: fingerprint(newM), downloads, counts, size: add(next, (f) => f.size) };
+}
+function diskMargin({patch,cache,grow}) {
+  const MiB = 2 ** 20;
+  const volume = Math.max(patch,cache+grow);
+  return Math.min(2*GiB, Math.max(256*MiB, Math.ceil(volume/(64*MiB))*MiB));
 }
 function summarize(jobs) {
   const totals = {};
   for (const key of ['download', 'cache', 'patch', 'verify', 'grow', 'added', 'removed', 'renamed'])
     totals[key] = add(jobs, (j) => j.counts[key]);
-  totals.reserve = totals.cache + totals.grow + 2 * GiB;
+  Object.assign(totals, scratch.summary(jobs));
+  totals.margin = diskMargin(totals);
+  totals.reserve = totals.cache + totals.grow + totals.spill + totals.margin;
   return totals;
 }
 function localPlan(g, report = {}, onMarkers) {
@@ -107,7 +116,9 @@ function localPlan(g, report = {}, onMarkers) {
       plain(file);
       let m;
       try { m = loadManifest(file); }
-      catch { check(false,'清单解析失败，请通过 Steam 刷新更新。','ARK-1106'); }
+      catch (e) {
+        if (e.code==='ARK-1106') throw e;
+        check(false,'清单解析失败，请通过 Steam 刷新更新。','ARK-1106'); }
       check(+m.depot_id === d.id && String(m.gid_manifest) === id, '清单编号不匹配','ARK-1106');
       return m;
     };
@@ -127,13 +138,6 @@ function localPlan(g, report = {}, onMarkers) {
       (!g.stage || g.stage === totals.verify || (structural && g.stage === totals.verify - renamedBytes)),
     'Steam 差分清单尚不完整。请先让 Steam 尝试更新，暂停后重新检测。','ARK-1107',
   );
-  const used = new Set();
-  for (const j of jobs)
-    for (const f of j.plan.files) {
-      const name = confined(g.root, f.filename).toLowerCase();
-      check(!used.has(name), '内容库文件相互重叠');
-      used.add(name);
-    }
   const witnesses = [];
   if (structural) {
     for (const d of g.depots) {
@@ -146,11 +150,37 @@ function localPlan(g, report = {}, onMarkers) {
       witnesses.push({ d: {...d, target:d.old}, targetHash:fingerprint(m),
         ownership: files(m).map(f => f.filename.toLowerCase()) });
     }
+  }
+  validatePlan(g,jobs,witnesses);
+  report.manifests = true;
+  return { jobs, totals, witnesses };
+}
+function validatePlan(g,jobs,witnesses) {
+  const used = new Set();
+  for (const j of jobs)
+    for (const f of j.plan.files) {
+      const name = confined(g.root, f.filename).toLowerCase();
+      check(!used.has(name), '内容库文件相互重叠');
+      used.add(name);
+    }
+  if (jobs.some(j=>j.layout.length)) {
     layoutOps.ownership(jobs, witnesses);
     layoutOps.preflight(g, jobs, fs.existsSync(path.join(g.work, 'started.json')));
   }
-  report.manifests = true;
-  return { jobs, totals, witnesses };
+}
+// The lock covers the whole installation, including queries without a queued target.
+// Never start a different transaction on top of a partly written installation.
+function checkRecovery(g) {
+  const parent = path.dirname(g.work);
+  if (!fs.existsSync(parent)) return;
+  plain(parent,true);
+  for (const name of fs.readdirSync(parent)) {
+    if (!/^\d+-\d+$/.test(name) || name.split('-')[0]!==g.build || name===path.basename(g.work)) continue;
+    const other = path.join(parent,name);
+    plain(other,true);
+    check(!fs.existsSync(path.join(other,'started.json')),
+      '存在其他目标版本的未完成写入，请使用 Steam 验证游戏完整性。','ARK-2002');
+  }
 }
 function identityOf({jobs,witnesses}) {
   return JSON.stringify(layoutOps.manifestChecks(jobs,witnesses)
@@ -160,6 +190,7 @@ function identityOf({jobs,witnesses}) {
 // authenticates manifests and checks all final hashes before commit.
 async function space(g,plan,recover,writing=false) {
   const {jobs,totals} = plan;
+  scratch.refresh(plan);
   let allocated = 0;
   if (recover) {
     try {
@@ -177,7 +208,7 @@ async function space(g,plan,recover,writing=false) {
     }
   }
   const cached = writing ? totals.cache : module.exports.cacheSize(g,jobs);
-  const needed = writing ? totals.grow + 2 * GiB - allocated : totals.reserve - cached - allocated;
+  const needed = writing ? totals.grow + (totals.spill || 0) + (totals.margin ?? 2*GiB) - allocated : totals.reserve - cached - allocated;
   return {allocated,cached,needed};
 }
 const {checkRemote}=require('./manifest-check');
@@ -229,31 +260,68 @@ function cached(g, j, op) {
   const b = fs.readFileSync(p);
   return sha(b) === op.sha ? b : null;
 }
-async function prefetch(g, jobs, fetch, step, gate) {
+// Start conservatively. Increase the window on fast verified network results,
+// halve it on congestion, and drain in-flight transfers before returning an error.
+async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}) {
+  const capacity = () => Math.max(1, Math.min(16, Math.floor((os.freemem()-GiB)/(128*2**20)) || 1));
   for (const j of jobs) {
     folder(path.join(g.work, String(j.d.id)));
     const iter = j.downloads.values();
-    let error;
-    async function worker() {
-      try {
-        for (const op of iter) {
-          await gate();
-          if (error) return;
-          step(0, j.d, op.file);
-          if (!cached(g, j, op)) {
-            const buf = await fetch(j.d, op.sha);
-            check(buf.length === op.len && sha(buf) === op.sha, '下载块校验失败');
-            atomic(cacheFile(g, j, op), buf);
-          }
-          step(op.compressed, j.d, op.file);
+    let limit = Math.min(4,capacity()), streak=0, cooldown=0, error;
+    const slow = () => {
+      limit = Math.max(1,Math.floor(limit/2));
+      cooldown = 16;
+      streak = 0;
+    };
+    async function transfer(op) {
+      await gate();
+      if (error) return;
+      step(0,j.d,op.file);
+      if (!cached(g,j,op)) {
+        const start = performance.now();
+        let retried = false;
+        const buf = await fetch(j.d,op.sha,op.len,()=>{ retried=true; slow(); });
+        const ms = performance.now()-start;
+        check(buf.length === op.len && sha(buf) === op.sha, '下载块校验失败');
+        atomic(cacheFile(g,j,op),buf);
+        if (!retried && ms>8000) slow();
+        else if (cooldown) cooldown--;
+        else if (ms>2500) streak=0;
+        else if (++streak >= 2*limit) {
+          limit = Math.min(limit+2,16);
+          streak = 0;
         }
-      } catch (e) {
-        error = e;
+        limit = Math.min(limit,capacity());
       }
+      step(op.compressed,j.d,op.file);
     }
-    await Promise.all(Array.from({ length: 4 }, worker));
+    await new Promise(resolve => {
+      let active=0, exhausted=false, last=0;
+      function pump() {
+        while (!error && !exhausted && active<limit) {
+          const item=iter.next();
+          if (item.done) { exhausted=true; break; }
+          if (last!==limit) { last=limit; windowChanged(limit); }
+          active++;
+          transfer(item.value).catch(e=>{ error ??= e; }).finally(()=>{
+            active--;
+            pump();
+          });
+        }
+        if (!active) resolve();
+      }
+      pump();
+    });
     if (error) throw error;
-    for (const op of j.downloads.values()) check(cached(g, j, op), '下载缓存损坏');
+    // Do not start a destructive write until every required chunk is on disk.
+    let inspected=0;
+    for (const op of j.downloads.values()) {
+      if (++inspected % 64 === 0) {
+        await new Promise(resolve=>setImmediate(resolve));
+        await gate();
+      }
+      check(cached(g, j, op), '下载缓存损坏');
+    }
   }
 }
 function cacheSize(g, jobs) {
@@ -277,10 +345,10 @@ async function readAt(handle, offset, len) {
 }
 // A resumed pass checks destinations first. A missing source can only be
 // replaced by a verified matching block from an authorized Steam session.
-async function writeJob(g, j, fetch, step, recover, guard) {
+async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = diskMargin(j.counts)) {
+  let owned, stash;
   const writer = guard || await guardFiles(g, [j]);
-  const handles = new Map(),
-    stash = new Map();
+  const handles = new Map();
   const get = async (name) => {
     const file = confined(g.root, name),
       key = file.toLowerCase();
@@ -291,7 +359,10 @@ async function writeJob(g, j, fetch, step, recover, guard) {
     return handles.get(key);
   };
   try {
-    const { steps } = schedule(j.plan);
+    const { steps, spill } = scratch.arrange(j.plan, j.ramLimit);
+    const disk = shared || (owned = scratch.open(g, spill,remaining));
+    stash = scratch.liveStore(g,disk,remaining,Date.now,j.ramPeak);
+    check(!spill || disk.capacity >= spill, '临时缓存预留空间不足，请重新检测。', 'ARK-2003');
     for (const f of j.plan.files) {
       const h = await get(f.filename);
       if ((await h.stat()).size < f.size) await writer.truncate(f.filename, f.size);
@@ -313,23 +384,29 @@ async function writeJob(g, j, fetch, step, recover, guard) {
       const o = s.op;
       if (s.stash) {
         const b = await readAt(await get(o.src.file), o.src.offset, o.len);
-        if (sha(b) === o.sha) stash.set(o.id, b);
+        if (b.length === o.len && sha(b) === o.sha) {
+          stash.put(s,b);
+          await checkpoint(0);
+        }
         continue;
       }
       const h = await get(o.file);
       if (recover && sha(await readAt(h, o.offset, o.len)) === o.sha) {
-        stash.delete(o.id);
+        stash.drop(o);
         await checkpoint(0);
         step(o.len, j.d, o.file);
         continue;
       }
       let b;
       if (o.type === 'download') b = cached(g, j, o);
-      else if (s.fromStash) {
-        b = stash.get(o.id);
-        stash.delete(o.id);
-      } else b = await readAt(await get(o.src.file), o.src.offset, o.len);
-      if (!b || sha(b) !== o.sha) {
+      else if (s.fromStash) b = stash.take(o);
+      else {
+        b = await readAt(await get(o.src.file), o.src.offset, o.len);
+        if (b.length !== o.len || sha(b) !== o.sha) b = null;
+      }
+      // cached() and disk.take() already verified their data. In-memory
+      // cycle buffers are private and were verified when stashed.
+      if (!b) {
         b = await fetch(j.d, o.sha);
         check(b.length === o.len && sha(b) === o.sha, '修复数据校验失败');
       }
@@ -357,7 +434,10 @@ async function writeJob(g, j, fetch, step, recover, guard) {
     writer.check();
   } finally {
     try { await Promise.all([...handles.values()].map(h => h.close())); }
-    finally { if (!guard) await writer.close(); }
+    finally {
+      try { try { stash?.close(); } finally { owned?.close(); } }
+      finally { if (!guard) await writer.close(); }
+    }
   }
 }
 async function verifyNew(g, jobs, step) {
@@ -373,13 +453,20 @@ async function verifyNew(g, jobs, step) {
 function buildRecord(g, jobs) {
   let t = g.text;
   let total = g.size;
-  for (const { d, size } of jobs) {
-    total += size - d.size;
-    const re = new RegExp(
-      '("' + d.id + '"\\s*\\{[^{}]*?"manifest"\\s*")' + d.old + '("[^{}]*?"size"\\s*")\\d+(")',
-    );
-    t = t.replace(re, (_, a, b, c) => a + d.target + b + size + c);
-  }
+  const changes = new Map(jobs.map(j => [j.d.id,j]));
+  for (const { d, size } of jobs) total += size - d.size;
+  // Scope edits to the same section as parse(). Steam can reorder the fields.
+  t = t.replace(/"InstalledDepots"\s*\{(?:[^{}]|\{[^{}]*\})*\}/i, section =>
+    section.replace(/"(\d+)"\s*\{[^{}]*\}/g, (block,id) => {
+      const job = changes.get(Number(id));
+      if (!job) return block;
+      const fields = [...block.matchAll(/("(manifest|size)"\s*")(\d+)"/gi)];
+      check(fields.length === 2 && new Set(fields.map(f=>f[2].toLowerCase())).size === 2 &&
+        fields.every(f=>f[2].toLowerCase()==='manifest' ? f[3]===job.d.old : Number(f[3])===job.d.size),
+        '无法更新内容库记录');
+      return block.replace(/("(manifest|size)"\s*")\d+"/gi, (_,head,key) =>
+        head + (key.toLowerCase()==='manifest' ? job.d.target : job.size) + '"');
+    }));
   for (const [key, value] of Object.entries({
     buildid: g.target,
     TargetBuildID: g.target,
@@ -430,6 +517,8 @@ function fileHash(p) {
   } finally { fs.closeSync(fd); }
 }
 function preserveMarkers(g, jobs) {
+  jobs=jobs.filter(j=>j.d.marker);
+  if (!jobs.length) return;
   const saved = path.join(g.work, 'steam-backup');
   folder(saved);
   for (const j of jobs) {
@@ -468,6 +557,7 @@ async function finishCleanup(steps) {
 function cleanup(g, jobs) {
   let failed = false;
   for (const {d} of jobs) try {
+    if (!d.marker) continue;
     const p = path.join(g.apps, 'downloading', d.marker);
     const backup = path.join(g.work, 'steam-backup', d.marker);
     if (fs.existsSync(backup) && fs.existsSync(p) && fileHash(p) === fileHash(backup)) fs.unlinkSync(p);
@@ -483,7 +573,7 @@ function cleanup(g, jobs) {
   check(!failed,'安装已完成，部分临时缓存保留在游戏库。','ARK-5001');
 }
 module.exports = {
-  space, identityOf, finishCleanup,
+  space, identityOf, finishCleanup, validatePlan, checkRecovery,
   preserveMarkers,
   digest,
   cached,

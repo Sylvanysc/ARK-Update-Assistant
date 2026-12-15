@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · v0.7.2
+ARK Update Assistant · Windows x64 · v0.7.3 local test build
 https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
@@ -9,13 +9,22 @@ The assistant reads public download counts from GitHub. It sends no update resul
 
 Network and manifest checks
 
+When a directory is empty, has no eligible HTTPS entries or temporarily fails, the assistant tries other Steam cells. A signed-in client can also use the Steam session directory after Web API timeouts. Network check and Activity show raw totals, rejection counts and candidate counts without server addresses. Candidate counts do not guarantee downloads.
+
+Network settings → Direct → Allow HTTP fallback for chunks is off by default. Only when HTTPS data nodes fail, the assistant can fetch encrypted chunks without tokens from Steam domains and verify length and hash before caching. HTTP exposes request paths and allows interference. Sign-in and manifests never downgrade. This option alone cannot fix ARK-3102 during manifest retrieval.
+
 If your connection works, update as usual. Network check queries public Steam directories only when clicked. Results do not guarantee sign-in or download access. For HTTP 403, check game and map access in Steam and avoid repeated attempts.
-Compare manifests reuses local scan data. Online verification is still required. Retry later for ARK-3201. Prepare the update again in Steam for ARK-3202 through 3204. For recurring conflicts or ARK-3205, verify game files in Steam.
+Online planning needs no Steam pre-download, .delta files or local manifest cache. The assistant reads installed depot IDs and requests both official manifests after authorization. Retry ARK-3201 later. If the public build changes, check again. For ARK-3205 or 3206, verify the game in Steam.
+ARK-3207 means the previous manifest could not be retrieved. Check account access. Select Fallback · Steam pre-download, start the update in Steam, wait for preparation, then pause, exit Steam and scan again. Online verification is still required. If manifests remain incomplete, update through Steam.
 
 Installation and recovery
 
 Expand Update readiness to inspect each check. Choose game folder offers detected installations first. Use Browse for another folder to open the Windows picker. If multiple copies are found, select an installation or choose the ARK folder under steamapps / common. This choice lasts for one session. Redirected paths and symbolic links remain unsupported.
-ARK-1101 through ARK-1104 indicate missing update data or conflicting targets. Refresh Steam Downloads, wait for preparation, pause and rescan. ARK-2001 indicates insufficient space. Recovery credits already allocated growth and retains a 2 GiB margin.
+The assistant adjusts between 1 and 16 parallel downloads based on network conditions and available RAM. It tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
+
+The assistant leaves 2 GiB of available RAM for the system and budgets a quarter of the remainder for temporary blocks, allocated on demand. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
+For ARK-2003, check game drive permissions and free space. ARK-2006 means temporary data failed verification. Keep the game closed. Check the disk and rescan to resume, or verify game files in Steam.
+In fallback mode, ARK-1101 through ARK-1104 indicate missing update data or conflicting targets. Refresh Steam Downloads, wait for preparation, pause and rescan. ARK-2001 indicates insufficient space. Recovery credits already allocated growth and retains the safety margin.
 Manage cache previews verified chunks from completed updates. Confirm to remove them, then rescan. Recovery data and unknown files are preserved.
 In the console, type R and press Enter to reopen the dashboard, S for status or Q to quit when idle. Shortcuts pause during sign-in.
 
@@ -32,9 +41,9 @@ Export report saves a local JSON file with only the assistant version, timestamp
 
 Before updating
 1. Close ARK. Select Back up saves and Back up now to create a verified copy at any time. Choose a local folder outside the game directory. Each copy is separate and skips caches, logs and crash reports.
-2. Open Steam Downloads. Let Steam attempt the update, then pause it. Exit ARK and Steam completely.
-3. Click Scan again. Check the target build, installed DLC and space to reserve. Added files need both chunk cache and assembly space. Removals and renames require verified old manifests. Use Steam for conflicts, missing manifests or redirected paths.
-4. Select Sign in to prepare. Use Steam Mobile to scan or enter your account name and password in the console. Steam may require additional verification. Cancel unexpected requests. Use Remember sign-in only on a personal PC.
+2. Close ARK and Steam completely. Choose the correct game folder. No Steam update needs to be queued.
+3. Select Sign in and check for updates. Scan with Steam Mobile or enter your account details in the console. Cancel unexpected prompts. Use Remember sign-in only on a personal PC.
+4. Check the target build, installed DLC, download size and required disk space. Added files also need assembly space. If everything is current, no confirmation is required.
 5. Sign-in alone does not start the update. We recommend backing up even though normal updates leave saves untouched. Wait for a verified copy or explicitly skip, then click Confirm update.
 6. Open Live terminal to see file activity and speed. Closing that tab leaves the update running. You can pause downloads. Once writing starts, keep your computer powered on, leave the console open and keep Steam and ARK closed. Wait for Update complete.
 7. If writing stops unexpectedly, reopen the assistant and scan again. If recovery fails or the manifests change, verify the game files through Steam.

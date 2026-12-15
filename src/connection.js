@@ -119,6 +119,9 @@ class UpdateClient extends SteamUser {
     const servers=await require('./steam-directory').directory(this,app,()=>super.getContentServers(app));
     return {servers};
   }
+  alternateServers(app,used) {
+    return require('./steam-directory').alternate(this,app,used);
+  }
   _getProxyAgent() {
     return this.routeAgent || super._getProxyAgent();
   }
@@ -157,6 +160,9 @@ async function signIn(ctx, display, { profile, remember, report, method = 'qr' }
       renewRefreshTokens: remember && existing,
     }));
     client.routeAgent = ctx.network?.agent;
+    client.directoryReport = ctx.directoryReport;
+    client.cancelled = () => ctx.cancel;
+    client.httpChunks = ctx.httpChunks===true;
     let latest = value,
       accepted = false;
     if (remember)
@@ -228,13 +234,15 @@ async function metadata(client, g) {
   return apps;
 }
 async function checkedMetadata(client,g,jobs,gate,query=module.exports.metadata){
-  const {checkRemote}=require('./engine');
+  return readMetadata(client,g,gate,query,apps=>require('./engine').checkRemote(g,jobs,apps));
+}
+async function readMetadata(client,g,gate,query,validate){
   for(let attempt=0;attempt<2;attempt++){
     await gate();
     try{
       const apps=await query(client,g);
       await gate();
-      checkRemote(g,jobs,apps);
+      validate(apps);
       return apps;
     }catch(e){
       if(attempt||!(e.code==='ARK-3201'||retryable(e)))throw e;
@@ -244,6 +252,9 @@ async function checkedMetadata(client,g,jobs,gate,query=module.exports.metadata)
 }
 async function discover(user, d) {
   const { servers } = await user.getContentServers(d.owner);
+  return poolOf(servers);
+}
+function poolOf(servers) {
   const available = servers.filter(
     (s) =>
       ['mandatory', 'optional'].includes(s.https_support) &&
@@ -260,50 +271,84 @@ async function discover(user, d) {
   return { nodes: [...unique.values()], cursor: 0 };
 }
 
+// Keep local candidates if the optional directory times out. Do not treat
+// an authorization failure, rate limit or certificate error as a timeout.
+async function alternates(client,d,nodes) {
+  if (!client.alternateServers) return [];
+  try {
+    const rows=await client.alternateServers(d.owner,nodes.map(n=>n.server));
+    if (!rows.length) return [];
+    const key=({server:s})=>(s.Host+'|'+(s.vhost || s.Host)).toLowerCase();
+    const known=new Set(nodes.map(key));
+    return poolOf(rows).nodes.filter(n=>!known.has(key(n)));
+  } catch (error) {
+    if (retryable(error) || error.code==='ARK-3102') return [];
+    throw error;
+  }
+}
+
 // The library skips the signature section. Compare the complete normalized
 // target against a fresh Steam-authorized HTTPS response, never a local fallback.
 async function verifyManifests(client, jobs, gate = async () => {}) {
+  for (const {d, targetHash} of jobs) {
+    const {hash}=await fetchManifest(client,d,gate);
+    check(hash === targetHash, mismatch,'ARK-3205');
+  }
+}
+const mismatch = 'Steam 在线目标清单与本机内容不一致，已停止。请刷新下载或验证游戏。';
+async function fetchManifest(client,d,gate){
   const Content = require('steam-user/components/content_manifest.js');
-  const { normalize, fingerprint } = require('./plan');
-  for (const { d, targetHash } of jobs) {
-    await gate();
-    const { nodes } = await timed(discover(client, d), 45000);
-    let raw;
-    for (const {server} of nodes.slice(0, 3)) {
-      const facade = {
-        getContentServers: async () => ({ servers: [server] }),
-        getManifestRequestCode: (...args) => client.getManifestRequestCode(...args),
-        getCDNAuthToken: (...args) => client.getCDNAuthToken(...args),
-        emit() {}, // The upstream debug event includes an authorized URL.
-      };
-      const load = () => timed(client.getRawManifest.call(facade, d.owner, d.id, d.target, 'public'), 90000);
-      try {
-        try { raw = await load(); }
-        catch (e) {
-          if (codeOf(e) !== 'HTTP 403' || server.usetokenauth) throw e;
-          server.usetokenauth = 1;
-          raw = await load();
-        }
-        break;
-      } catch (e) {
-        if(codeOf(e)==='HTTP 403')throw Object.assign(Error('Manifest HTTP 403'),{code:'ARK-3104'});
-        if (!retryable(e) || server === nodes[Math.min(2, nodes.length - 1)].server) throw e;
+  const {normalize,fingerprint}=require('./plan');
+  await gate();
+  const { nodes } = await timed(discover(client, d), 45000);
+  let raw;
+  const candidates=nodes.slice(0,3);
+  const started=Date.now();
+  let expanded=false;
+  for (const {server} of candidates) {
+    const facade = {
+      getContentServers: async () => ({ servers: [server] }),
+      getManifestRequestCode: (...args) => client.getManifestRequestCode(...args),
+      getCDNAuthToken: (...args) => client.getCDNAuthToken(...args),
+      emit() {}, // The upstream debug event includes an authorized URL.
+    };
+    const load = () => timed(client.getRawManifest.call(facade, d.owner, d.id, d.target, 'public'), 90000);
+    try {
+      try { raw = await load(); }
+      catch (e) {
+        if (codeOf(e) !== 'HTTP 403' || server.usetokenauth) throw e;
+        server.usetokenauth = 1;
+        raw = await load();
+      }
+      break;
+    } catch (e) {
+      if(codeOf(e)==='HTTP 403')throw Object.assign(Error('Manifest HTTP 403'),{code:'ARK-3104'});
+      if (!retryable(e)) throw e;
+      await gate();
+      if (Date.now()-started >= 180000) throw e;
+      if (server===candidates.at(-1).server) {
+        if (expanded) throw e;
+        expanded=true;
+        const extra=await alternates(client,d,nodes);
         await gate();
+        const rest = [...extra.slice(0,5), ...nodes.slice(3,16), ...extra.slice(5,16)];
+        if (!rest.length) throw e;
+        candidates.push(...rest.slice(0,16-candidates.length));
       }
     }
-    const mismatch = 'Steam 在线目标清单与本机内容不一致，已停止。请刷新下载或验证游戏。';
-    check(Buffer.isBuffer(raw?.manifest) && raw.manifest.length <= 128 * 1024 ** 2, mismatch,'ARK-3205');
-    let m;
-    try { m=Content.parse(raw.manifest); } catch { check(false,mismatch,'ARK-3205'); }
-    check(Number(m.depot_id) === d.id && String(m.gid_manifest) === d.target, mismatch,'ARK-3205');
-    if (m.filenames_encrypted) {
-      const { key } = await timed(client.getDepotDecryptionKey(d.owner, d.id), 45000);
-      Content.decryptFilenames(m, key);
-    }
-    let remoteHash;
-    try { remoteHash=fingerprint(normalize(m)); } catch { check(false,mismatch,'ARK-3205'); }
-    check(remoteHash === targetHash, mismatch,'ARK-3205');
   }
+  check(Buffer.isBuffer(raw?.manifest) && raw.manifest.length <= 128 * 1024 ** 2, mismatch,'ARK-3205');
+  let m;
+  try { m=Content.parse(raw.manifest); } catch { check(false,mismatch,'ARK-3205'); }
+  check(Number(m.depot_id) === d.id && String(m.gid_manifest) === d.target, mismatch,'ARK-3205');
+  if (m.filenames_encrypted) {
+    const { key } = await timed(client.getDepotDecryptionKey(d.owner, d.id), 45000);
+    Content.decryptFilenames(m, key);
+  }
+  let remoteHash;
+  try { remoteHash=fingerprint(normalize(m)); } catch { check(false,mismatch,'ARK-3205'); }
+  await gate();
+  return {manifest:m,hash:remoteHash};
 }
 function downloader(user, { report = () => {}, wait = delay } = {}) {
   const pools = new Map();
@@ -318,11 +363,35 @@ function downloader(user, { report = () => {}, wait = delay } = {}) {
       return get();
     }
   }
-  return async function fetchChunk(d, hash) {
+  async function backup(pool,d,hash,length,error) {
+    if(pool.failure)throw pool.failure;
+    const rows=require('./steam-directory').httpCandidates(user,d.owner);
+    if(!rows.length || !length || user.cancelled?.())throw error;
+    if(!pool.http)report('HTTPS 节点不可用，正在尝试免令牌的 HTTP 加密数据块。');
+    pool.http=true;
+    pool.reason=error;
+    try{
+      const {key}=await timed(user.getDepotDecryptionKey(d.owner,d.id),45000);
+      if(user.cancelled?.())throw error;
+      if(pool.failure)throw pool.failure;
+      return await require('./chunk-http').chunk(rows[0],d.id,hash,length,key);
+    }catch(e){
+      pool.failure=e;
+      throw e;
+    }
+  }
+  return async function fetchChunk(d, hash, length, onRetry = () => {}) {
     const id = d.owner + ':' + d.id;
-    if (!pools.has(id)) pools.set(id, discover(user, d));
+    if (!pools.has(id)) pools.set(id, discover(user, d).catch(e=>{
+      if(e.code==='ARK-3102' && user.httpChunks===true)return {reason:e};
+      throw e;
+    }));
     const pool = await pools.get(id);
-    for (let attempt = 1; attempt <= 5; attempt++) {
+    if(pool.reason)return backup(pool,d,hash,length,pool.reason);
+    const started = Date.now();
+    for (let attempt = 1; ; attempt++) {
+      if (user.cancelled?.()) throw Error('已取消任务，保留已下载的数据块。');
+      if (pool.reason) return backup(pool,d,hash,length,pool.reason);
       if (pool.failure) throw pool.failure;
       const generation = pool.cursor;
       const node = pool.nodes[generation % pool.nodes.length];
@@ -344,9 +413,31 @@ function downloader(user, { report = () => {}, wait = delay } = {}) {
         if (pool.failure) throw pool.failure;
         return await load(node, d, hash);
       } catch (e) {
-        if (!retryable(e) || attempt === 5) {
+        if(!retryable(e)) {
+          pool.failure=e;
+          throw e;
+        }
+        if (pool.cursor===generation) onRetry();
+        const attempts = Math.max(5,Math.min(16,pool.nodes.length));
+        if (attempt >= attempts || Date.now()-started >= 180000) {
+          if (user.httpChunks===true && length) return backup(pool,d,hash,length,e);
           pool.failure = e;
           throw e;
+        }
+        if (pool.cursor === generation && user.alternateServers && !pool.expanded &&
+            generation+1>=Math.min(pool.nodes.length,3)) {
+          pool.expanding ??= alternates(user,d,pool.nodes);
+          const extra=await pool.expanding;
+          if(!pool.expanded){
+            pool.expanded=true;
+            if (extra.length) {
+              const additions = extra.slice();
+              // Keep original healthy candidates reachable after trying other cells.
+              const head = pool.nodes.length>3 ? additions.splice(0,5) : [];
+              pool.nodes.splice(generation+1,0,...head);
+              pool.nodes.push(...additions);
+            }
+          }
         }
         if (pool.cursor === generation) {
           pool.cursor++;
@@ -359,7 +450,7 @@ function downloader(user, { report = () => {}, wait = delay } = {}) {
                 : '切换下载节点 ' + ((pool.cursor % pool.nodes.length) + 1) + ' / ' + pool.nodes.length),
           );
         }
-        await wait(900 * attempt);
+        await wait(pool.nodes.length > 5 ? Math.min(1500,300*attempt) : 900*attempt);
       }
     }
   };
@@ -370,4 +461,4 @@ function retryable(e) {
     codeOf(e),
   ) || /socket hang up|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i.test(e.message);
 }
-module.exports = { checkedMetadata, verifyManifests, friendly, signIn, logout, metadata, downloader };
+module.exports = { readMetadata, fetchManifest, checkedMetadata, verifyManifests, friendly, signIn, logout, metadata, downloader };

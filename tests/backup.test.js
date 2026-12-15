@@ -97,7 +97,7 @@ test('Sign-in alone cannot start an update. Standalone, cancel, failure, skip an
   const picker=mock(B,'choose',async()=>folder);
   const {state:s,action}=create(db,'zh-CN');
   t.after(()=>{if(s.phase==='review')action('cancel');});
-  const scan=async()=>{action('scan');await until(()=>!s.busy);assert.equal(s.phase,'ready');};
+  const scan=async()=>{action('scan-legacy');await until(()=>!s.busy);assert.equal(s.phase,'ready');};
   const sign=async key=>{
     action(key);
     await until(()=>s.phase==='review'||!s.busy);

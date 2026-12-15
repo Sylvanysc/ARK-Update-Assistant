@@ -40,12 +40,15 @@ function manifest(id, version) {
   };
 }
 
-test('all 1,024 map installation combinations keep absent DLC out of plan, reserve and Steam records', () => {
+test('all 1,024 map installation combinations keep absent DLC out of plan, reserve and Steam records', (t) => {
+  const mem=t.mock.method(os,'freemem',()=>8*2**30);
   assert.equal(maps.length, 10);
   assert.equal(products.filter((p) => !p.id).length, 10);
   assert.equal(new Set(products.map((p) => p.owner)).size, products.length);
   for (const { zh, en } of products) assert(zh && en);
   for (let mask = 0; mask < 2 ** maps.length; mask++) {
+    const low = mask % 2 === 1;
+    mem.mock.mockImplementation(()=>low ? 0 : 8*2**30);
     const selected = [base, ...maps.filter((_, i) => mask & (1 << i))];
     const g = game(selected);
     const catalog = localCatalog(g);
@@ -54,7 +57,8 @@ test('all 1,024 map installation combinations keep absent DLC out of plan, reser
     const jobs = g.depots.map((d) => E.makeJob({ ...d, target: '101' }, manifest(d.id, 100), manifest(d.id, 101)));
     const stats = E.summarize(jobs);
     assert.equal(stats.download, 3 * selected.length);
-    assert.equal(stats.reserve, 2 * 1024 ** 3 + 8 * selected.length);
+    assert.equal(stats.spill,low ? 4096 : 0);
+    assert.equal(stats.reserve, 256 * 1024 ** 2 + 8 * selected.length + (low ? 4096 : 0));
     assert.equal(stats.verify, 12 * selected.length);
     const next = L.parse(E.buildRecord(g, jobs));
     assert.equal(next.size, selected.length * 12);

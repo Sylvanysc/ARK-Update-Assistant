@@ -107,11 +107,12 @@ async function captureDialog(dialog, path) {
     assert(db.dismissed());
     const dirs=require('../src/steam-directory'), realProbe=dirs.probe;
     let probes=0;
-    dirs.probe=async()=>{probes++;return {login:{code:'OK',count:6,ms:120},content:{code:'ETIMEDOUT',ms:12000}}};
+    dirs.probe=async()=>{probes++;return {login:{code:'OK',count:6,ms:120},content:{code:'ETIMEDOUT',ms:12000,attempts:[{source:'expanded',cell:0,app:2399830,total:35,transport:30,scope:5,type:0,host:0,duplicate:0,excluded:0,accepted:0,http:1}]}}};
     assert.equal(c.state.probe,undefined);
     await page.locator('#probe:enabled').click();
     await page.getByText(/手机热点/).waitFor();
     assert.match(await page.locator('#probeDone').innerText(),/ETIMEDOUT/);
+    assert.match(await page.locator('#probeDone').innerText(),/原始返回 35.*不支持 HTTPS 30/);
     assert.equal(probes,1);
     await page.locator('#close').click();
     dirs.probe=realProbe;
@@ -201,7 +202,14 @@ async function captureDialog(dialog, path) {
       await page.getByText('保存网络设置').click();
       await page.locator('#modal').waitFor({ state: 'hidden' });
       assert.equal(db.network().mode, mode);
-      if (mode === 'direct') await settings.click();
+      if (mode === 'direct') {
+        await settings.click();
+        await page.locator('#httpChunks').check();
+        await page.getByText('保存网络设置').click();
+        await page.locator('#modal').waitFor({state:'hidden'});
+        assert.equal(db.network().httpChunks,true);
+        await settings.click();
+      } else assert(!db.network().httpChunks);
     }
     const actions = [];
     const track = (req) => {
@@ -454,12 +462,21 @@ async function captureDialog(dialog, path) {
     const future = { owner: 9100000, id: 9100001, en: 'New Isles', zh: '新岛' };
     c.state.catalog = [...products, future];
     c.state.phase = 'ready';
-    c.state.totals = { reserve: 3 * 2 ** 30 };
+    c.state.totals = { reserve: 3 * 2 ** 30, ramPeak: 64 * 2 ** 20, spill: 128 * 2 ** 20 };
     c.state.install = { volume: 'D:', size: 100, capacity: 500, free: 400, build: '10', target: '11',
       depots: c.state.catalog.filter((r) => r.id).map((r) => ({
         id: r.id, owner: r.owner, size: 8, files: 1, counts: r === future ? { download: 3 } : null,
       })) };
     await page.waitForFunction(() => document.querySelectorAll('#depots tr').length === 12);
+    assert.match(await page.locator('#spaceHint').innerText(), /64\.0 MiB.*128\.0 MiB/);
+    await english('#spaceHint');
+    c.state.phase = 'download';
+    c.state.downloadWindow = 10;
+    await page.waitForFunction(()=>document.querySelector('#hint').textContent.includes('Download concurrency limit 10'));
+    await english('#hint');
+    delete c.state.downloadWindow;
+    c.state.phase = 'ready';
+    await page.waitForFunction(()=>!document.querySelector('#hint').textContent.includes('Download concurrency limit'));
     await page.locator('#backup').click();
     await english('#modal');
     assert.equal(await page.locator('#confirmUpdate').count(), 0);
@@ -515,7 +532,7 @@ async function captureDialog(dialog, path) {
     net.signIn = async () => ({});
     let calls = 0;
     net.metadata = async () => { calls++; throw Error('end of offline test'); };
-    c.action('scan');
+    c.action('scan-legacy');
     await page.getByText('Sign in to prepare',{exact:true}).waitFor();
     c.state.manifestCheck={status:'match',from:'1',to:'2',installed:'101',planned:'102',cached:'102'};
     await page.locator('#inspectManifest:visible').click();
@@ -558,6 +575,16 @@ async function captureDialog(dialog, path) {
     L.locate = () => ({...previousLocation(),...L.parse(current),file,apps:path.dirname(file),text:current});
     c.action('scan');
     await page.waitForFunction(()=>document.querySelector('#version').textContent.includes('9') && !document.querySelector('#history').disabled);
+    assert.equal(c.state.phase,'current');
+    await page.locator('#changeMode').click();
+    await page.getByText('Sign in and check for updates',{exact:true}).waitFor();
+    await english('#prep');
+    assert.equal(c.state.phase,'online');
+    await page.locator('#main').click();
+    await english('#modal');
+    await page.locator('#close').click();
+    await page.locator('#changeMode').click();
+    await page.waitForFunction(()=>document.querySelector('#changeMode').textContent.includes('online') && !document.querySelector('#changeMode').disabled);
     assert.equal(c.state.phase,'current');
     await page.locator('#prepToggle').click();
     await page.locator('#checks').waitFor();

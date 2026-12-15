@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　ARK: Survival Ascended on Steam · Windows x64
 
-**[Download v0.7.2 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.2/ARK-Update-Assistant-v0.7.2-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.2)
+**[Download v0.7.3 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.3/ARK-Update-Assistant-v0.7.3-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.3)
 
 Why does Steam need so much free space for a small download? Even a small patch can require room to rebuild a large game archive. ARK Update Assistant reuses data already on disk, downloads missing chunks and writes them back to existing files in place.
 
@@ -11,17 +11,29 @@ In the demo below, the assistant downloads **1.70 GiB** and writes **188 GiB** i
 ![v0.7.2 sample plan showing download, write and verification progress alongside free space and the recommended reserve](docs/guide-en-plan.png)
 
 > [!WARNING]
-> **Back up your saves first.** In-place updates do not keep a full rollback copy. A power loss or forced shutdown may require a repair or a fresh download through Steam. Local scans and simulated patches passed on v0.7.2. A live Steam patch has yet to be tested end to end on this version.
+> **Back up your saves first.** In-place updates do not keep a full rollback copy. A power loss or forced shutdown may require a repair or a fresh download through Steam. Local scans and simulated patches passed on v0.7.3. A live Steam patch has yet to be tested end to end on this version.
+
+## What’s new in v0.7.3
+
+The assistant adjusts between 1 and 16 parallel downloads based on network conditions and available RAM. It tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
+
+The assistant leaves 2 GiB of available RAM for the system and budgets a quarter of the remainder for temporary blocks, allocated on demand. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
+
+Exit ARK and Steam, then select **Sign in and check for updates**. Online planning uses the installation record and official Steam manifests for both builds. No queued download, pre-download or `.delta` file is required. Only the installed public-branch base game and DLC are in scope. Review the build, download and space estimate, back up your saves, then select **Confirm update**. If Steam cannot supply an older manifest, check account access or select **Fallback · Steam pre-download**. Both modes require online verification.
+
+When a directory is empty, has no eligible HTTPS entries or temporarily fails, the assistant tries other Steam cells. A signed-in client can also use the Steam session directory after Web API timeouts. Network check and Activity show raw totals, rejection counts and candidate counts without server addresses. Candidate counts do not guarantee downloads.
+
+Network settings → Direct → Allow HTTP fallback for chunks is off by default. Only when HTTPS data nodes fail, the assistant can fetch encrypted chunks without tokens from Steam domains and verify length and hash before caching. HTTP exposes request paths and allows interference. Sign-in and manifests never downgrade. This option alone cannot fix ARK-3102 during manifest retrieval.
 
 ## First update
 
 1. **Extract and run.** Download the ZIP above, extract it and run `ARK-Update-Assistant.exe`. No Node.js installation is required. Keep the console open. Read the safety notice in your default browser and scroll to the bottom. The app follows your Windows language by default. Use the top-right selector to switch.
-2. **Let Steam prepare the patch.** Close ARK. Start the update in Steam Downloads, let Steam prepare its files and then pause it. Exit Steam completely and click **Scan again** in the assistant.
-3. **Check the installation and free space.** Expand **Update readiness** to review the game folder, manifests and disk space. If you have several copies, select **Choose game folder**. The assistant only patches installed content. Use Steam to install or remove DLC.
-4. **Sign in and back up.** Click **Sign in to prepare**. Scan the QR code with Steam Mobile or enter your credentials in the assistant console and complete Steam verification. The assistant waits for confirmation. Choose a folder outside the game directory, click **Back up now** and wait for verification. You can explicitly skip this step if you already have a separate backup.
-5. **Confirm the update.** Click **Confirm update** to check the online manifests and start downloading. You can pause during download. Once writing begins, keep the computer powered and the console open. Leave Steam and ARK closed until **Update complete** appears.
+2. **Check your installation.** Exit ARK and Steam. If you have several installs, select **Choose game folder** and check the path.
+3. **Sign in and check for updates.** Scan with Steam Mobile or enter your credentials in the assistant console and complete Steam verification. The assistant uses official manifests to calculate the plan without a Steam pre-download.
+4. **Check space and back up.** Review the target build and recommended free space. Choose a folder outside the game directory, click **Back up now** and wait for verification. Skip only if you have a separate backup.
+5. **Confirm the update.** Click **Confirm update** to recheck the target build and start the patch download. You can pause during download. Once writing begins, keep the computer powered and the console open. Leave Steam and ARK closed until **Update complete** appears.
 
-![Expanded Update readiness panel with seven checks, Choose game folder and Manage cache](docs/guide-en-ready.png)
+![v0.7.2 example of the fallback workflow. Online mode skips the delta file check.](docs/guide-en-ready.png)
 
 <details>
 <summary>Try the demo and preview the backup prompt</summary>
@@ -38,7 +50,7 @@ Select **Try demo → Preview QR screen → Simulate approval → Simulate backu
 This build uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Run this command in PowerShell from the download folder and compare the result with `SHA256SUMS.txt` on the release page. If they differ, do not run the file.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.7.2-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.7.3-win-x64.zip -Algorithm SHA256
 ```
 
 You can also close ARK and use **Back up saves** without signing in. Each backup creates a separate `ARK-Saves-<timestamp>-<id>` folder with maps, characters, tribes, transfers, mod saves and settings from `ShooterGame\Saved`. Top-level caches, temporary files, logs and crash reports are skipped. The assistant checks SHA-256 hashes and records them in `backup.json`. This verifies that the copy matches its source. It cannot tell whether the original save loads in ARK.
@@ -52,12 +64,12 @@ You can also close ARK and use **Back up saves** without signing in. Each backup
 | What happened | What to do |
 | --- | --- |
 | ARK is missing or several copies were found | Click **Choose game folder**. Select a detected install or browse to the game folder under `steamapps\common`. This choice lasts for one session. Libraries on separate drives are supported. Symlinks and redirected folders are unsupported. |
-| Steam shows an update but the assistant does not | The assistant reads Steam’s local queue. For `ARK-1101` through `ARK-1104`, let Steam prepare the update again, pause and rescan. Use Steam for first installs, non-public branches, missing manifests or file ownership conflicts. |
+| Steam shows an update but the assistant does not | Sign in to check the public build. Only fallback mode needs a queued update. For ARK-1101 through ARK-1104, try online mode. Use Steam for first installs, non-public branches and file ownership conflicts. |
 | Low space or `ARK-2001` | **Manage cache** previews space you can reclaim. Confirm to remove verified chunks from completed patches. Active tasks, recovery data, backups and unknown files are preserved. Allow extra space if your save backup goes on the game drive. |
 | Sign-in fails with `ARK-3001` or `3002` | `3001` is a general sign-in failure. `3002` indicates a sign-in directory issue. Check Steam security prompts. Use **Network check** to inspect both directories. If you do not use a proxy, try Direct from the status bar gear or a mobile hotspot. |
 | No HTTPS servers or interrupted download | `3102` means no eligible servers. `3103` indicates an invalid directory response. Try another trusted connection and rescan the same plan to reuse verified chunks. |
 | HTTP 403 | `3101` indicates a denied chunk request and `3104` a denied manifest request. Check game and map access in Steam. Avoid repeated sign-ins. Use Steam if the issue persists. |
-| Manifest mismatch | **Compare manifests** shows the installed, planned and cached IDs for base depot 2399831. Online conflicts list the affected depot separately. Retry later for `3201` (incomplete metadata). For `3202–3204` (missing plan, conflicting ID or changed build), prepare the update again. For repeated conflicts or `3205` (verification failed), verify files in Steam. Do not replace manifests manually. |
+| Manifest mismatch | Check **Compare manifests** and **Activity**. Retry later for 3201. For 3202–3204, check online again or repeat preparation in fallback mode. For 3205 or 3206, verify files in Steam. For 3207, check access to the old manifest or switch to fallback mode. |
 | Writing was interrupted | Leave Steam and ARK closed. Reopen the same assistant version, rescan and select **Recover update** if available. If manifests changed, recovery fails or a previous version stopped writing mid-update, verify the game files through Steam. |
 | Browser tab closed | Type `R` in the console and press Enter to reopen it. Use `S` for status or `Q` to quit when idle. Shortcuts pause during sign-in. |
 | Mods download slowly or run out of space | Close ARK and select **Mod storage → Check mods**. Compare free space on both drives, unfinished downloads and recent logs. The check is read-only. [View troubleshooting tips](docs/mod-help-en.png) |
@@ -68,7 +80,7 @@ You can also close ARK and use **Back up saves** without signing in. Each backup
 - **Steam authorization.** The dashboard runs on `127.0.0.1`. The assistant signs in separately and does not extract credentials from the Steam client. Sign-in and downloads require Steam connections. Passwords and verification codes are never saved. Cancel if the device or location on your phone looks wrong.
 - **Remember sign-in.** Authorization is not saved by default. If enabled, the assistant encrypts its refresh token with Windows DPAPI for the current user. Use this on personal computers only. Forgetting the login deletes the local copy. The server session may remain active.
 - **Total downloads.** The assistant reads public download counts from GitHub. It sends no update results or device identifiers. GitHub may see your IP address. The total includes Windows x64 ZIP downloads across all public releases and previews. Repeat downloads can count. The total cannot measure unique users or successful updates. The [public snapshot](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/stats/downloads.json) refreshes periodically. Offline users see the last known count. An outage does not block updates.
-- **Refreshed v0.7.2 package.** If the dashboard still shows **Successful updates**, finish any active task, exit the app, download v0.7.2 again and extract it to a new folder. The refreshed build shows **Total downloads**. Older copies do not update automatically. Clear **Report successful updates** if you keep using an older copy.
+- **Upgrading from older versions.** Finish active tasks, exit the app and extract the new ZIP to a fresh folder. Older copies do not update automatically.
 
 ## Support and feedback
 
@@ -81,12 +93,12 @@ Keep sign-in QR codes, verification codes, tokens, console links, saves, full co
 
 ## Technical reference
 
-[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.7.2 release notes](docs/RELEASE.md)
+[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.7.3 release notes](docs/RELEASE.md)
 
 <details>
 <summary>Disk space, file handling and local data</summary>
 
-- The reserve covers the uncompressed new cache, file growth, new file assembly, delta marker backups and a 2 GiB margin. Recovery accounts for growth already allocated. Progress includes reused chunks, so actual network traffic can be lower.
+- The reserve covers the uncompressed new cache, file growth, new file assembly, temporary block storage, delta marker backups and a safety margin. Recovery accounts for growth already allocated. Progress includes reused chunks, so actual network traffic can be lower.
 - New files are assembled and verified before installation. Removals are quarantined until commit. A unique size and hash match allows reuse on rename. The assistant stops on ownership conflicts, occupied destinations or failed verification. Use trusted Steam libraries. The assistant does not independently verify manifest signatures.
 - Patch and recovery data live under `steamapps/.ark-update-assistant/2399830/` in the game library. Preferences and optional encrypted authorization are under `%LOCALAPPDATA%\ARK-Update-Assistant\`. Keep separate save backups.
 
@@ -112,10 +124,10 @@ npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.7.2
+node tools/provenance.js dist/v0.7.3
 ```
 
-The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.7.2`.
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.7.3`.
 
 </details>
 

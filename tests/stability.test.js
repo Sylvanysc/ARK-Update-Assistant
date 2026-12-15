@@ -42,11 +42,11 @@ test('resume charges only unallocated growth, keeps margin and rejects a differe
   await E.prefetch(g,jobs,async()=>data,noop,noop);
   const tx=await T.prepare(g,jobs,id,false,E.digest,noop,noop);
   put(path.join(g.work,'started.json'),id);
-  assert.equal((await E.space(g,plan,true)).needed,2**31+size);
+  assert.equal((await E.space(g,plan,true)).needed,256*2**20+size);
   await T.stage(tx,g,E.cached,E.digest,noop);
-  assert.equal((await E.space(g,plan,true)).needed,2**31);
+  assert.equal((await E.space(g,plan,true)).needed,256*2**20);
   const guard=await T.install(tx,g,E.digest,noop,noop);await guard.close();
-  assert.equal((await E.space(g,plan,true)).needed,2**31);
+  assert.equal((await E.space(g,plan,true)).needed,256*2**20);
   put(path.join(g.work,'started.json'),'other');
   await assert.rejects(E.space(g,plan,true),e=>codeOf(e)==='ARK-2002');
 });
@@ -87,7 +87,7 @@ test('scan exposes preparation steps, native selection and preview before cleanu
   });
   const c=require('../src/controller').create(require('../src/profile').profile(dir),'en');
   const run=async key=>{c.action(key);while(c.state.busy) await new Promise(r=>setTimeout(r,10));};
-  await run('scan');
+  await run('scan-legacy');
   assert.equal(c.state.choices.length,2);
   assert.throws(()=>c.action('select-0'));
   c.action('notice-once');
@@ -127,11 +127,11 @@ test('growth credit is limited to actual allocation and the unchanged safety mar
   put(path.join(g.work,'started.json'),E.identityOf(plan));
   const bin=path.join(g.root,'data.bin');
   put(bin,Buffer.alloc(mb,42));
-  assert.equal((await E.space(g,plan,true,true)).needed,2**31+mb);
+  assert.equal((await E.space(g,plan,true,true)).needed,256*2**20+mb);
   put(bin,Buffer.alloc(2*mb,42));
-  assert.equal((await E.space(g,plan,true,true)).needed,2**31);
-  assert.equal((await E.space(g,plan,false,true)).needed,2**31+mb);
-  assert.equal((await E.space(g,plan,true)).needed,2**31+2*mb);
+  assert.equal((await E.space(g,plan,true,true)).needed,256*2**20);
+  assert.equal((await E.space(g,plan,false,true)).needed,256*2**20+mb);
+  assert.equal((await E.space(g,plan,true)).needed,256*2**20+2*mb);
 });
 test('a scan with an unknown internal failure never exposes private text and has a scan-specific code',()=>{
   const {diagnostic}=require('../src/diagnostics');

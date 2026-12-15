@@ -27,7 +27,8 @@ function endpoint(raw) {
 }
 function normalize(value) {
   check(['system', 'direct', 'manual'].includes(value?.mode), '请选择有效的网络模式。');
-  return { mode: value.mode, address: value.mode === 'manual' ? endpoint(value.address?.trim()) : '' };
+  return { mode: value.mode, address: value.mode === 'manual' ? endpoint(value.address?.trim()) : '',
+    ...(value.mode==='direct' && value.httpChunks===true ? {httpChunks:true} : {}) };
 }
 function windows() {
   const raw = execFileSync(

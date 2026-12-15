@@ -79,6 +79,7 @@ let actual,
   polling = false;
 const titles = {
   scan: '正在检测本机安装',
+  online: '在线检查更新',
   missing: '尚未找到游戏',
   current: '本机暂无待更新项',
   ready: '有可用更新',
@@ -124,13 +125,18 @@ function button(t, cb) {
   $('content').append(b);
   return b;
 }
+function scratchSummary(t) {
+  if (!t?.ramPeak && !t?.spill) return '';
+  return tr('调度内存峰值') + ' ' + bytes(t.ramPeak) + ' · ' +
+    tr('磁盘临时缓存') + ' ' + bytes(t.spill);
+}
 function detail() {
   const s = sim || actual;
   modal('logs', '活动记录');
   if (!s?.log?.length) note('当前没有事件。');
   for (const item of s?.log || []) {
     const row = element('div', '', 'entry');
-    row.append(element('time', item.at), document.createTextNode(tr(item.text)));
+    row.append(element('time', item.at), document.createTextNode(item.directory?directoryLine(item.directory):tr(item.text)));
     $('content').append(row);
   }
 }
@@ -153,6 +159,13 @@ function networkSettings() {
   warning.setAttribute('role', 'alert');
   note(tr('当前连接方式 ·') + ' ' + tr(current.label));
   $('content').append(choices, help, input, warning);
+  const compat=element('label',''),httpChunks=element('input','');
+  httpChunks.type='checkbox';
+  httpChunks.id='httpChunks';
+  httpChunks.checked=current.httpChunks===true;
+  compat.append(httpChunks,document.createTextNode(tr('允许 HTTP 备用下载（仅限直连）')));
+  const explanation=element('p','仅 HTTPS 数据节点连接失败时尝试免令牌的加密数据块。HTTP 会暴露请求路径，可能被干扰。登录和清单始终加密。','methodHint');
+  $('content').append(compat,explanation);
   const hints = {
     system:
       '优先读取 Windows 的自动配置脚本或已启用的代理。未设置时读取 HTTPS_PROXY、HTTP_PROXY，没有代理则直连。',
@@ -163,6 +176,7 @@ function networkSettings() {
   function choose(value) {
     mode = value;
     input.hidden = value !== 'manual';
+    compat.hidden=explanation.hidden=value!=='direct';
     help.textContent = tr(hints[value]);
     warning.textContent = '';
     for (const b of choices.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
@@ -187,7 +201,7 @@ function networkSettings() {
       const res = await fetch('/network', {
         method: 'POST',
         headers: { 'X-ARK-Page': token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, address: mode === 'manual' ? input.value.trim() : '' }),
+        body: JSON.stringify({ mode, address: mode === 'manual' ? input.value.trim() : '', httpChunks:mode==='direct' && httpChunks.checked }),
       });
       if (!res.ok) throw Error();
       actual = await res.json();
@@ -224,11 +238,21 @@ $('inspectManifest').onclick=()=>{
     unknown:'没有与目标版本对应的完整缓存，暂时无法离线判断。'
   };
   if(actual.manifestCheck) note(hints[actual.manifestCheck.status]||hints.unknown);
-  if(actual.comparison) note(actual.message);
+  if(actual.comparison && actual.diagnostic) note(actual.message);
   $('content').append(element('pre',manifestRows(actual).join('\n'),'summary'));
   note('「—」表示没有可用数据。离线结果仅供参考，无法代替在线校验。');
   button('知道了',close);
 };
+function directoryLine(r){
+  const source={primary:'原始目录',expanded:'扩展目录',region:'备用区域',session:'Steam 会话目录'};
+  const prefix=tr(source[r.source]||'内容目录')+' '+r.cell+' · App '+r.app+' · ';
+  if(r.code)return prefix+r.code;
+  return prefix+[
+    ['原始返回',r.total],['HTTPS 可用',r.accepted],['类型不符',r.type],
+    ['不支持 HTTPS',r.transport],['域名异常',r.host],['应用不符',r.scope],
+    ['重复',r.duplicate],['已尝试',r.excluded],['其中 HTTP 候选',r.http]
+  ].map(([key,n])=>tr(key)+' '+n).join(' · ');
+}
 function probeRows(p) {
   if(!p?.login||!p.content)return [];
   return [[tr('登录服务器目录'),p.login],[tr('HTTPS 内容目录'),p.content]].map(([name,r])=>{
@@ -241,7 +265,8 @@ function showProbe(p){
   if(dialog!=='probe'||p?.checking||!p?.login||$('probeDone'))return;
   const result=$('probeStatus');
   result.id='probeDone';
-  result.textContent=probeRows(p).join('\n');
+  const details=(p.content.attempts||[]).map(directoryLine);
+  result.textContent=[probeRows(p).join('\n'),...details].join('\n\n');
   if(p.login.code==='OK'&&p.content.code==='OK')note('两个目录均可访问。可关闭此窗口继续。');
   else if([p.login.code,p.content.code].includes('TLS'))note('无法验证安全连接。请检查系统时间和代理，不要关闭证书验证。');
   else note('请检查网络设置。未使用代理时可尝试直连或切换手机热点。遇到 403 或 429 请勿反复重试。');
@@ -261,7 +286,9 @@ let expanded = false, lastScan = '', lastHistory = '', lastChoices = '';
 function checks(s) {
   const a = s.prep || {};
   const steps = [['Steam 游戏库',a.libraries>0],['游戏安装',!!a.installed],['已安装内容库',a.depots>0]];
-  if (a.pending) steps.push(['目标版本',!!a.target],['差分文件',!!a.delta],
+  if (s.mode==='online' && a.installed && s.phase!=='current') {
+    steps.push(['在线目标版本',!!a.target],['官方内容清单',!!a.manifests],['磁盘空间',!!a.space]);
+  } else if (a.pending) steps.push(['目标版本',!!a.target],['差分文件',!!a.delta],
     ['内容清单',!!a.manifests],['磁盘空间',!!a.space]);
   return steps;
 }
@@ -269,6 +296,11 @@ function paintPrep(s) {
   $('prep').hidden = !!sim;
   if (sim) return;
   $('inspectManifest').hidden=!(s.manifestCheck||s.comparison);
+  const legacy=s.mode==='legacy';
+  $('changeMode').hidden=!s.install || s.phase==='finished';
+  $('changeMode').disabled=!!s.busy;
+  text('changeMode',legacy?'切回在线规划':'备用方案 · Steam 预下载');
+  $('changeMode').onclick=()=>send(legacy?'scan-online':'scan-legacy');
   $('probe').disabled=!!s.busy;
   if(dialog==='probe')showProbe(s.probe);
   const key = [s.phase,s.diagnostic?.code,s.manual].join('/');
@@ -462,6 +494,12 @@ function showBackup(review) {
   modal(review ? 'review' : 'backup', review ? '更新前备份' : '备份存档');
   if (review) {
     reviewShown = true;
+    if (!sim && actual.mode==='online') {
+      const {install,totals,recovery}=actual;
+      note([tr(recovery?'继续未完成的更新':'在线规划'),install.build+' → '+install.target].join(' · '));
+      note([tr('网络下载')+' '+bytes(totals.download),tr('建议预留空间')+' '+bytes(totals.needed)].join('  ·  '));
+      if (scratchSummary(totals)) note(scratchSummary(totals));
+    }
     note('已通过 Steam 授权，尚未开始更新。正常更新不会改写存档，仍建议先备份。');
   }
   note(sim ? '演示模式 · 仅模拟备份，不会写入文件。' :
@@ -535,7 +573,9 @@ function refreshBackup(s) {
 $('backup').onclick = () => showBackup(false);
 function authorize() {
   modal('confirm', '授权登录 Steam');
-  note('请正常退出游戏和 Steam 客户端。登录后可先备份存档，确认后才会更新。');
+  note(!sim && actual.mode==='online' ?
+    '请退出游戏和 Steam。登录后先获取官方清单，显示更新版本和空间需求。确认更新后才会下载游戏数据。' :
+    '请正常退出游戏和 Steam 客户端。登录后可先备份存档，确认后才会更新。');
   const saved = (sim || actual).saved;
   if (sim) note('演示模式 · 不会保存授权或连接 Steam。');
   let password = false;
@@ -780,6 +820,9 @@ function paint(s) {
   } else if (s.probe?.checking) {
     bind('main','正在检测网络…',null);
     bind('alt','',null);
+  } else if (p === 'online') {
+    bind('main', '登录并检查更新', authorize);
+    bind('alt', '重新检测', () => send('scan'));
   } else if (p === 'ready') {
     bind('main', s.recovery ? '恢复更新' : '登录并准备更新', authorize);
     bind('alt', '重新检测', () => send('scan'));
@@ -831,10 +874,12 @@ function paint(s) {
   $('bars').replaceChildren(...bars);
   text(
     'hint',
-    p === 'old'
+    p === 'download' && s.downloadWindow
+      ? tr('下载并发上限') + ' ' + s.downloadWindow + ' · ' + tr('根据网络和可用内存自动调整')
+      : p === 'old'
       ? tr('旧文件检查') + ' ' + Math.floor((100 * (d.old || 0)) / (t.old || 1)) + '%'
       : p === 'current'
-        ? '依据本机记录。若 Steam 刚发布更新，请先刷新下载页。'
+        ? s.mode==='online' ? s.message : '依据本机记录。若 Steam 刚发布更新，请先刷新下载页。'
         : '写入和校验显示处理量，不计入额外空间。',
   );
   text('free', g ? (g.free / GiB).toFixed(1) : '—');
@@ -849,8 +894,8 @@ function paint(s) {
   text(
     'spaceHint',
     t
-      ? tr('估算含文件增长及 2 GiB 余量。已缓存') + ' ' + bytes(t.cached || 0) +
-        (t.allocated ? ' · '+tr('已抵扣写入空间')+' '+bytes(t.allocated) : '') + (language === 'en' ? '.' : '。')
+      ? tr('预留余量') + ' ' + bytes(t.margin ?? 2*GiB) + ' · ' + tr('已缓存') + ' ' + bytes(t.cached || 0) +
+        (t.allocated ? ' · '+tr('已抵扣写入空间')+' '+bytes(t.allocated) : '') + (language === 'en' ? '. ' : '。') + scratchSummary(t)
       : '检测到补丁清单后，自动估算临时空间。',
   );
   const layoutChanges = !!(t?.added || t?.removed || t?.renamed);
@@ -1259,7 +1304,7 @@ $('privacy').onclick = () => {
 };
 $('help').onclick = () => {
   modal('help', '使用与隐私');
-  note('1. 先在 Steam 下载页检查 ARK 更新。助手读取公开分支的本机安装记录、已安装 DLC 和缓存清单。');
+  note('1. 默认在线规划，无需 Steam 预下载。若旧版清单不可用，可切换到备用方案，在 Steam 开始更新，准备完成后暂停并退出，再重新检测。');
   note(
     '2. 退出游戏后可单独备份存档。更新前请退出 Steam，扫码或在助手控制台登录。助手不读取 Steam 客户端的登录令牌。',
   );

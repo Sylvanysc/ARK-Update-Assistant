@@ -4,7 +4,7 @@ require('./quiet');
 const ContentManifest = require('steam-user/components/content_manifest.js');
 
 const DIR_FLAG = 64;
-const LIMIT = 128 * 1024 ** 2;
+const failLimit = (code,message) => { throw Object.assign(Error(message),{code}); };
 const budgetError = '更新计划超过调度内存预算，请使用 Steam 更新。';
 function fingerprint(m) {
   const h = require('node:crypto').createHash('sha256');
@@ -19,7 +19,8 @@ function fingerprint(m) {
 }
 
 function loadManifest(file) {
-  if (fs.statSync(file).size > 128 * 1024 ** 2) throw Error(budgetError);
+  if (fs.statSync(file).size > 128 * 1024 ** 2)
+    failLimit('ARK-1106','本地清单大于 128 MiB，超过解析上限。请使用 Steam 更新。');
   return normalize(ContentManifest.parse(fs.readFileSync(file)));
 }
 function normalize(m) {
@@ -92,90 +93,113 @@ function buildPlan(oldM, newM) {
 // Where moves form a cycle, one of them is read into the stash first, which breaks the cycle.
 // Returns steps: {op, stash: true} = read the move's source into the stash now;
 //                {op} = write op (move: from its source or, if stashed, from the stash; download: from the stash).
-function schedule(plan, limit = LIMIT) {
-  let edges = 0, live = 0, peak = 0;
-  const ops = [];
+// An explicit numeric limit is a strict RAM-only simulation. The updater
+// assigns RAM or temporary slots to the resulting steps before execution.
+function schedule(plan, limit = Infinity) {
+  let live = 0, peak = 0;
+  const ops = [], files = new Map();
+  let moves = 0;
   for (const f of plan.files) {
+    const file = f.filename.toLowerCase(), start = ops.length;
     for (const op of f.ops) {
       if (op.type === 'keep') continue;
-      op.file = f.filename.toLowerCase();
+      op.file = file;
       op.id = ops.length;
-      if (ops.length >= 750000) throw Error(budgetError);
+      if (op.type === 'move') moves++;
       ops.push(op);
     }
+    if (start !== ops.length) files.set(file, {start, end:ops.length});
   }
+  if (!moves) return {steps:ops.map(op=>({op})),stashBytes:0,peak:0,ops};
 
-  // moves that read from each file, sorted by source offset
-  const readers = new Map();
-  let maxLen = 0;
+  // Target writes within a validated file are ordered and disjoint. Every
+  // source therefore blocks one contiguous interval of writes (excluding
+  // itself). Store the two endpoints instead of an array per dependency.
+  const n = ops.length;
+  const first = new Uint32Array(n), end = new Uint32Array(n);
+  const group = new Uint32Array(n), pending = new Uint32Array(n);
+  const shared = new Uint8Array(n), bySource = new Map();
+  const blockedBy = new Uint32Array(n), lastReader = new Uint32Array(n);
   for (const op of ops) {
-    maxLen = Math.max(maxLen, op.len);
     if (op.type !== 'move') continue;
-    const k = op.src.file.toLowerCase();
-    if (!readers.has(k)) readers.set(k, []);
-    readers.get(k).push(op);
-  }
-  for (const list of readers.values()) list.sort((a, b) => a.src.offset - b.src.offset);
-
-  // blockedBy[W] = number of moves (other than W) that still have to read W's destination
-  const blocks = ops.map(() => []);
-  const blockedBy = new Int32Array(ops.length);
-  for (const w of ops) {
-    const list = readers.get(w.file);
-    if (!list) continue;
-    const lo = w.offset - maxLen,
-      hi = w.offset + w.len;
-    let a = 0,
-      b = list.length;
+    // buildPlan interns each old chunk location, even for duplicate copies.
+    const id = op.id, src = op.src, prior = bySource.get(src);
+    if (prior !== undefined) {
+      group[id] = prior;
+      pending[prior]++;
+      shared[prior] = 1;
+      continue;
+    }
+    bySource.set(src,id);
+    group[id] = id;
+    pending[id] = 1;
+    const file = files.get(src.file.toLowerCase());
+    if (!file) continue;
+    let a = file.start, b = file.end;
     while (a < b) {
-      const m = (a + b) >> 1;
-      if (list[m].src.offset < lo) a = m + 1;
-      else b = m;
+      const mid = a + Math.floor((b-a)/2);
+      if (ops[mid].offset + ops[mid].len <= src.offset) a = mid+1;
+      else b = mid;
     }
-    for (let i = a; i < list.length && list[i].src.offset < hi; i++) {
-      const r = list[i];
-      if (r === w || r.src.offset + r.src.len <= w.offset) continue;
-      if (++edges > 4000000) throw Error(budgetError);
-      blocks[r.id].push(w.id);
-      blockedBy[w.id]++;
+    first[id] = a;
+    while (a < file.end && ops[a].offset < src.offset + src.len) a++;
+    end[id] = a;
+  }
+  bySource.clear();
+  for (let id=0; id<n; id++) {
+    // A shared source stays protected until its last copy is read. If that
+    // copy overlaps its own target the usual cycle breaker can stash it.
+    for (let w=first[id]; w<end[id]; w++) {
+      if (w===id && !shared[id]) continue;
+      lastReader[w] ^= id;
+      blockedBy[w]++;
     }
   }
 
-  const read = new Uint8Array(ops.length); // source has been read (stashed or executed)
-  const done = new Uint8Array(ops.length);
-  const stashed = new Uint8Array(ops.length);
-  const steps = [];
-  const ready = [];
+  const read = new Uint8Array(n), stashed = new Uint8Array(n);
+  const steps = [], ready = [], almost = [];
   const markRead = (id) => {
     if (read[id]) return;
     read[id] = 1;
-    for (const w of blocks[id]) if (--blockedBy[w] === 0 && !done[w]) ready.push(w);
+    if (ops[id].type !== 'move') return;
+    const g = group[id];
+    if (--pending[g]) return;
+    for (let w=first[g]; w<end[g]; w++) {
+      if (w===g && !shared[g]) continue;
+      lastReader[w] ^= g;
+      if (--blockedBy[w] === 0) ready.push(w);
+      else if (blockedBy[w] === 1) almost.push(lastReader[w]);
+    }
   };
   // process writes from the end of each file backwards: that matches data shifting towards the end
   const order = ops
     .slice()
     .sort((a, b) => b.offset - a.offset)
     .map((o) => o.id);
-  for (const id of order) if (blockedBy[id] === 0) ready.push(id);
+  for (const id of order) {
+    if (blockedBy[id] === 0) ready.push(id);
+    else if (blockedBy[id] === 1) almost.push(lastReader[id]);
+  }
   let cursor = 0,
     stashBytes = 0,
     finished = 0;
   while (finished < ops.length) {
     if (ready.length) {
       const id = ready.pop();
-      if (done[id]) continue;
-      done[id] = 1;
       finished++;
       if (stashed[id]) live -= ops[id].len;
       steps.push({ op: ops[id] });
       markRead(id);
       continue;
     }
-    // stuck on a cycle: stash the next unread move in end-to-start order
-    while (cursor < order.length && (read[order[cursor]] || ops[order[cursor]].type !== 'move'))
-      cursor++;
-    if (cursor >= order.length) throw new Error('scheduler stuck without a move to stash');
-    const id = order[cursor];
+    while (almost.length && read[almost.at(-1)]) almost.pop();
+    let id = almost.pop();
+    if (id === undefined) {
+      while (cursor < order.length && (read[order[cursor]] || ops[order[cursor]].type !== 'move'))
+        cursor++;
+      if (cursor >= order.length) throw new Error('scheduler stuck without a move to stash');
+      id = order[cursor];
+    }
     stashed[id] = 1;
     stashBytes += ops[id].len;
     live += ops[id].len;

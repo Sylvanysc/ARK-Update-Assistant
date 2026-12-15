@@ -39,7 +39,7 @@ async function test() {
       data = await (await fetch(origin + '/status', { headers })).json();
     } while (data.phase === 'scan');
     console.log('Standalone scan', data.phase, 'depots', data.install?.depots.length);
-    assert(['current', 'ready', 'missing', 'blocked'].includes(data.phase));
+    assert(['online', 'current', 'ready', 'missing', 'blocked'].includes(data.phase));
     if (data.install) {
       const ids = new Set(data.install.depots.map((d) => d.id));
       const present = data.catalog.filter((d) => ids.has(d.id));

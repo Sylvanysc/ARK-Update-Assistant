@@ -162,7 +162,7 @@ test('offline controller rejects forged old metadata then commits a real mixed t
   };
   c.action('notice-once');
   for (const attempt of [1,2]) {
-    c.action('scan');await until(()=>!c.state.busy);
+    c.action('scan-legacy');await until(()=>!c.state.busy);
     assert.equal(c.state.phase,'ready',c.state.message);
     assert.equal(c.state.totals.renamed,1);
     c.action('start');await until(()=>c.state.phase==='review'||!c.state.busy);
