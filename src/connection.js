@@ -25,6 +25,7 @@ function friendly(e, stage) {
   if(kind==='ARK-3101')return '数据块下载被拒绝（HTTP 403）。请在 Steam 核对助手登录账号的游戏和地图权限，不要反复重试。';
   if(kind==='ARK-3102')return '未找到支持 HTTPS 的 Steam 内容服务器。请换用可信网络，或使用 Steam 更新。';
   if(kind==='ARK-3103')return 'Steam 下载目录格式异常，无法选择节点。请检查网络或代理。';
+  if(kind==='ARK-3105')return 'Steam 内容库密钥请求失败。请检查网络与账号的游戏和 DLC 权限，稍后重新检测。';
   if(kind==='ARK-3104')return '清单下载被拒绝（HTTP 403）。请在 Steam 确认游戏和地图权限。';
   if(code==='TLS')return '无法验证安全连接。请检查系统时间和代理，不要关闭证书验证。';
   if(e.directory && code==='HTTP 403')return 'Steam 服务器目录请求被拒绝。请运行网络检测并检查代理。';
@@ -104,6 +105,7 @@ function logout(ctx) {
   const client = ctx.client;
   ctx.client = null;
   try {
+    client?.clearDepotKeys?.();
     client?.logOff();
   } catch {} finally {
     // The log-off message carries no credentials. Drop the library's retained
@@ -115,6 +117,70 @@ function logout(ctx) {
 // does not await the response handler. Finish that step before starting a patch
 // and translate a rejected renewal into a normal login error.
 class UpdateClient extends SteamUser {
+  // steam-user normally looks up keys in its file store on every chunk.
+  // Keep that store disabled. Each authenticated client owns its own map.
+  #depotKeys = new Map();
+
+  constructor(options) {
+    super(options);
+    this.once('disconnected',()=>this.clearDepotKeys());
+  }
+
+  clearDepotKeys() {
+    const cache=this.#depotKeys;
+    this.#depotKeys=null;
+    if (!cache) return;
+    for (const item of cache.values()) item.key?.fill(0);
+    cache.clear();
+  }
+
+  getDepotDecryptionKey(appID,depotID,callback) {
+    const result=this.#readDepotKey(Number(appID),Number(depotID));
+    if (typeof callback==='function') result.then(({key})=>callback(null,key),err=>callback(err));
+    return result;
+  }
+
+  async #readDepotKey(app,depot) {
+    const cache=this.#depotKeys;
+    const active=()=>cache && this.#depotKeys===cache && !this.cancelled?.();
+    const failure=()=>Object.assign(Error('Steam depot key unavailable'),{code:'ARK-3105'});
+    if (!active() || ![app,depot].every(id=>Number.isSafeInteger(id) && id>0)) throw failure();
+    const id=app+':'+depot;
+    let entry=cache.get(id);
+    if (!entry) {
+      entry={};
+      cache.set(id,entry);
+      // Cache the in-flight promise before any worker can ask for the same
+      // depot. A retry belongs to this promise, never to each CDN worker.
+      entry.pending=Promise.resolve().then(async()=>{
+        for(let attempt=0;attempt<2;attempt++){
+          if(!active()) throw failure();
+          let response;
+          try {
+            response=await super.getDepotDecryptionKey(app,depot);
+          } catch(err) {
+            if(attempt===0 && active() && !err.eresult && retryable(err)){
+              await delay(500);
+              continue;
+            }
+            throw failure();
+          }
+          if(!active() || !Buffer.isBuffer(response?.key) || response.key.length!==32) throw failure();
+          entry.key=Buffer.from(response.key);
+          return;
+        }
+      }).catch(err=>{
+        if(cache.get(id)===entry) cache.delete(id);
+        throw err;
+      });
+    }
+    await entry.pending;
+    if(!active()) throw failure();
+    // Consumers may hold a key through asynchronous decryption. Do not hand
+    // out the cache's buffer, which is zeroed on disconnect.
+    return {key:Buffer.from(entry.key)};
+  }
+
   async getContentServers(app) {
     const servers=await require('./steam-directory').directory(this,app,()=>super.getContentServers(app));
     return {servers};
@@ -596,4 +662,4 @@ function retryable(e) {
     codeOf(e),
   ) || /socket hang up|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT/i.test(e.message);
 }
-module.exports = { readMetadata, fetchManifest, checkedMetadata, verifyManifests, friendly, signIn, logout, metadata, downloader };
+module.exports = { UpdateClient, readMetadata, fetchManifest, checkedMetadata, verifyManifests, friendly, signIn, logout, metadata, downloader };

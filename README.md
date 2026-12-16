@@ -2,7 +2,7 @@
 
 **简体中文** · [English](README.en.md)　|　Steam 版《方舟：生存飞升》 · Windows x64
 
-**[下载 v0.7.4 R2 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.4/ARK-Update-Assistant-v0.7.4-win-x64.zip)**　·　[更新说明与 SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.4)
+**[下载 v0.7.5 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.5/ARK-Update-Assistant-v0.7.5-win-x64.zip)**　·　[更新说明与 SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.5)
 
 Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源文件即使只改了一部分，更新时也可能需要额外空间来重建文件。助手会复用本地已有的数据块，下载缺少的部分，按顺序写回原文件。
 
@@ -11,11 +11,17 @@ Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源�
 ![v0.7.2 演示界面，左侧是下载、写入和校验进度，右侧是磁盘余量与建议预留](docs/guide-zh-plan.png)
 
 > [!WARNING]
-> **先备份存档。** 原地更新没有完整的游戏回滚副本。写入时断电或强制退出，可能需要用 Steam 修复或重新下载。v0.7.4 已通过模拟补丁和本机扫描测试，尚未用真实在线补丁完成端到端验证。
+> **先备份存档。** 原地更新没有完整的游戏回滚副本。写入时断电或强制退出，可能需要用 Steam 修复或重新下载。v0.7.5 已通过模拟补丁和本机扫描测试，尚未用真实在线补丁完成端到端验证。
 
-## v0.7.4 R2 更新内容
+## v0.7.5 更新内容
 
-已下载过 v0.7.4 的玩家需要重新下载，解压到新文件夹。新版左上角显示 **v0.7.4 R2**。请先完成正在进行的更新。
+使用 v0.7.4 或 R2 的玩家，请先完成当前任务，再将新版解压到新文件夹。打开后确认左上角显示 **v0.7.5**。
+
+- **修复下载中途降速**　此前每个数据块都可能重复请求同一内容库的解密密钥。现在同一次登录中，同一应用和内容库的并发请求共享一次查询。后续数据块和其他 CDN 节点可复用成功结果。
+- **会话隔离**　密钥仅缓存在本次会话的内存中。不同内容库、应用和登录会话分别获取。断开连接或退出时清理缓存，不向磁盘写入密钥。
+- **错误处理**　遇到临时网络错误，同一批请求只共同重试一次。失败后不会缓存错误，也不会因为密钥请求失败反复切换下载节点。
+
+## 下载设置
 
 - **并发下载**　在「网络设置」选择自动、预设路数或自定义正整数。已取消固定 16 路上限。自动模式根据吞吐量和重试情况增减并发。可用内存不足或磁盘写入积压时会减少在途请求。
 - **多节点与连接复用**　默认按节点速度和在途请求分配数据块，复用 HTTPS 连接与代理隧道。下载与缓存写入可同时进行，写入游戏前仍会检查全部所需缓存。
@@ -58,7 +64,7 @@ Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源�
 本版采用临时自签名，Windows 可能提示未知发布者。请勿导入测试证书或关闭系统防护。在下载目录打开 PowerShell，运行以下命令，与发布页的 `SHA256SUMS.txt` 比对。若不一致，请勿运行。
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.7.4-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.7.5-win-x64.zip -Algorithm SHA256
 ```
 
 退出游戏后，也可以在主页单独使用 **备份存档**，无需登录。每次创建新的 `ARK-Saves-时间戳-编号` 文件夹，复制 `ShooterGame\Saved` 下的地图、角色、部落、跨图数据、模组存档和配置，跳过顶层缓存、临时文件、日志和崩溃报告。助手逐文件比对 SHA-256 并写入 `backup.json`。校验只能确认副本与源文件一致，不能保证原存档能在游戏里载入。
@@ -79,6 +85,7 @@ Get-FileHash .\ARK-Update-Assistant-v0.7.4-win-x64.zip -Algorithm SHA256
 | 电脑能显示二维码，手机上的 Steam 却一直转圈 | 先在手机上打开 [Steam 手机应用](https://store.steampowered.com/mobile?l=schinese)，确认「Steam 令牌」页面能加载。可换用稳定的 Wi-Fi 再试。电脑上的检测无法判断手机是否联网。 |
 | 找不到 HTTPS 节点、下载超时或连接中断 | 查看「HTTPS 内容目录」。`ARK-3102` 表示没有可用节点，`ARK-3103` 表示目录返回的数据格式异常。换网络后重新检测，相同更新计划可复用已校验的数据块。 |
 | 出现 HTTP 403 | `ARK-3101` 表示数据块请求被拒，`ARK-3104` 表示清单请求被拒。先核对助手登录的账号能否在 Steam 下载游戏和对应地图。不要反复扫码或切换节点，持续失败时请用 Steam 更新。 |
+| `ARK-3105` | Steam 内容库密钥请求失败。请核对网络和当前账号的游戏及 DLC 权限，稍后重新检测。请勿分享密钥或登录信息。 |
 
 **直连经常超时怎么办？** 先试手机热点或其他可信网络。若仍不稳定，尝试可信的 VPN 或网络加速器。请勿用代理伪装居住地或绕过地区限制。助手默认跟随系统代理，空闲时可点状态栏齿轮调整。**网络检测** 只在点击时查询 Steam 公开目录，两项都显示 `OK` 也不能保证授权或下载成功。
 
@@ -122,7 +129,7 @@ Get-FileHash .\ARK-Update-Assistant-v0.7.4-win-x64.zip -Algorithm SHA256
 
 ## 技术资料
 
-[文件写入保护与清单校验（v0.7.0 引入）](docs/HARDENING.md) · [文件变更与中断恢复](docs/STRUCTURAL.md) · [v0.7.4 更新说明](docs/RELEASE.md)
+[文件写入保护与清单校验（v0.7.0 引入）](docs/HARDENING.md) · [文件变更与中断恢复](docs/STRUCTURAL.md) · [v0.7.5 更新说明](docs/RELEASE.md)
 
 <details>
 <summary>空间计算、文件处理和本机数据位置</summary>
@@ -146,14 +153,14 @@ npm test
 npm start
 ```
 
-退出助手后，以下命令依次审计依赖、测试界面、构建单文件程序、在临时目录验证程序并打包。输出在 `dist/v0.7.4` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
+退出助手后，以下命令依次审计依赖、测试界面、构建单文件程序、在临时目录验证程序并打包。输出在 `dist/v0.7.5` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
 
 ```powershell
 npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.7.4
+node tools/provenance.js dist/v0.7.5
 ```
 
 </details>

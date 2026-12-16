@@ -3,6 +3,7 @@
 // Chinese source strings are the stable keys for both the UI and the update engine.
 // Keep the engine's original diagnostic text intact for classification and retries.
 const english = Object.freeze({
+  "Steam 内容库密钥请求失败。请检查网络与账号的游戏和 DLC 权限，稍后重新检测。": "Steam could not provide the depot key. Check your connection and game or DLC access, then scan again later.",
   "下载并发": "Parallel downloads",
   "自动": "Auto",
   "多节点并行与自动切换": "Parallel CDN servers and switching",

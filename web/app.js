@@ -2,7 +2,6 @@
 const $ = (id) => document.getElementById(id);
 let language = 'zh', languageMode = 'system', switching = false;
 const tr = (value) => translate(value, language);
-const releaseName = v => v==='0.7.4' ? v+' R2' : v;
 const selectors = [$('language'), $('noticeLanguage')];
 // Bind the original static text once. Retain nested controls, SVG icons and runtime state.
 const staticLabels = [];
@@ -456,7 +455,7 @@ function feedback(experience = false) {
   const info = actual?.diagnostic;
   const stage = tr(info?.stage || titles[actual?.phase] || '界面或启动');
   const code = info?.code || tr('无错误码');
-  const version = actual?.version ? releaseName(actual.version) : tr('未知');
+  const version = actual?.version ? actual.version : tr('未知');
   const count = n=>Number.isSafeInteger(n)?n:'—';
   const summary = sharing ? tr('助手版本')+'  '+version : [
     tr('助手版本')+'  '+version, tr('发生阶段')+'  '+stage, tr('错误代码')+'  '+code,
@@ -787,8 +786,8 @@ function paint(s) {
   const recent = s.trace?.at(-1);
   $('liveFile').hidden = !recent || recent.phase !== p;
   $('liveFile').textContent = recent?.file || '';
-  text('brandVersion', actual?.version ? 'v' + releaseName(actual.version) : '');
-  text('appVersion', 'ARK Update Assistant · ' + (releaseName(actual?.version) || ''));
+  text('brandVersion', actual?.version ? 'v' + actual.version : '');
+  text('appVersion', 'ARK Update Assistant · ' + (actual?.version || ''));
   $('feedback').disabled = !!sim;
   $('network').disabled = !!sim || s.busy;
   text('network', sim ? '网络 · 演示' : tr(s.network?.label || '网络设置') + ' ⚙');
