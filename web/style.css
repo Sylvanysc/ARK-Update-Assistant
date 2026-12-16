@@ -998,7 +998,10 @@ dialog label input {
   padding-top:14px;
   margin-top:14px;
 }
-.transferSettings select {
+#customParallel { width:82px; }
+.chunkRoute { display:flex; align-items:center; gap:5px; margin-top:10px; }
+.chunkRoute input { accent-color:#097866; }
+.transferSettings select, #customParallel {
   font:inherit;
   color:#095e52;
   border:1px solid #b9d4cf;

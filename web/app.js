@@ -2,6 +2,7 @@
 const $ = (id) => document.getElementById(id);
 let language = 'zh', languageMode = 'system', switching = false;
 const tr = (value) => translate(value, language);
+const releaseName = v => v==='0.7.4' ? v+' R2' : v;
 const selectors = [$('language'), $('noticeLanguage')];
 // Bind the original static text once. Retain nested controls, SVG icons and runtime state.
 const staticLabels = [];
@@ -169,19 +170,39 @@ function networkSettings() {
   const transfer=element('div','','transferSettings');
   const parallel=element('select',''), parallelLabel=element('label','下载并发');
   parallel.id=parallelLabel.htmlFor='parallel';
-  for (const n of [0,4,8,12,16]) {
+  const presets=[0,4,8,12,16,24,32,48,64];
+  for (const n of presets) {
     const option=element('option',n?String(n):'自动');
     option.value=String(n);
     parallel.append(option);
   }
-  parallel.value=String(current.parallel||0);
+  const other=element('option','自定义');
+  other.value='custom';
+  parallel.append(other);
+  const custom=element('input','');
+  custom.id='customParallel';
+  custom.type='number';
+  custom.min='1';
+  custom.step='1';
+  custom.required=true;
+  custom.setAttribute('aria-label',tr('自定义下载并发'));
+  custom.value=String(current.parallel||32);
+  parallel.value=presets.includes(current.parallel||0)?String(current.parallel||0):'custom';
+  parallel.onchange=()=>{ custom.hidden=parallel.value!=='custom'; };
+  parallel.onchange();
   const slowLabel=element('label',''), slowSwitch=element('input','');
   slowSwitch.id='slowSwitch';
   slowSwitch.type='checkbox';
   slowSwitch.checked=current.slowSwitch!==false;
-  slowLabel.append(slowSwitch,document.createTextNode(tr('低速时自动切换 CDN 节点')));
-  transfer.append(parallelLabel,parallel,slowLabel);
-  $('content').append(transfer,element('p','自动模式按网速和重试情况调整。内存不足时也会降低手动并发。持续低速时，仅切换到明显更快的 HTTPS 节点。','methodHint'));
+  slowLabel.append(slowSwitch,document.createTextNode(tr('多节点并行与自动切换')));
+  transfer.append(parallelLabel,parallel,custom,slowLabel);
+  const directLabel=element('label','','chunkRoute'),directChunks=element('input','');
+  directChunks.type='checkbox';
+  directChunks.id='directChunks';
+  directChunks.checked=current.directChunks===true;
+  directLabel.append(directChunks,document.createTextNode(tr('仅游戏数据块直连')));
+  const routeHint=element('p','登录和清单仍按上方设置连接。启用后，Steam 下载节点可看到直连 IP。','methodHint');
+  $('content').append(transfer,element('p','建议先用自动模式。自定义可输入正整数，内存紧张时会降低实际并发。','methodHint'),directLabel,routeHint);
   const hints = {
     system:
       '优先读取 Windows 的自动配置脚本或已启用的代理。未设置时读取 HTTPS_PROXY、HTTP_PROXY，没有代理则直连。',
@@ -193,6 +214,7 @@ function networkSettings() {
     mode = value;
     input.hidden = value !== 'manual';
     compat.hidden=explanation.hidden=value!=='direct';
+    directLabel.hidden=routeHint.hidden=value==='direct';
     help.textContent = tr(hints[value]);
     warning.textContent = '';
     for (const b of choices.children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
@@ -212,13 +234,15 @@ function networkSettings() {
     '仅影响助手的 Steam 登录、清单请求和下载。不会修改 Windows 或 Steam 设置。手动地址仅存本机，更新期间不可切换。',
   );
   const save = button('保存网络设置', async () => {
+    if (!custom.hidden && !custom.reportValidity()) return;
     save.disabled = true;
     try {
       const res = await fetch('/network', {
         method: 'POST',
         headers: { 'X-ARK-Page': token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode, address: mode === 'manual' ? input.value.trim() : '', httpChunks:mode==='direct' && httpChunks.checked,
-          parallel:Number(parallel.value),slowSwitch:slowSwitch.checked }),
+          parallel:custom.hidden?Number(parallel.value):custom.valueAsNumber,slowSwitch:slowSwitch.checked,
+          directChunks:mode!=='direct' && directChunks.checked }),
       });
       if (!res.ok) throw Error();
       actual = await res.json();
@@ -432,7 +456,7 @@ function feedback(experience = false) {
   const info = actual?.diagnostic;
   const stage = tr(info?.stage || titles[actual?.phase] || '界面或启动');
   const code = info?.code || tr('无错误码');
-  const version = actual?.version || tr('未知');
+  const version = actual?.version ? releaseName(actual.version) : tr('未知');
   const count = n=>Number.isSafeInteger(n)?n:'—';
   const summary = sharing ? tr('助手版本')+'  '+version : [
     tr('助手版本')+'  '+version, tr('发生阶段')+'  '+stage, tr('错误代码')+'  '+code,
@@ -763,8 +787,8 @@ function paint(s) {
   const recent = s.trace?.at(-1);
   $('liveFile').hidden = !recent || recent.phase !== p;
   $('liveFile').textContent = recent?.file || '';
-  text('brandVersion', actual?.version ? 'v' + actual.version : '');
-  text('appVersion', 'ARK Update Assistant · ' + (actual?.version || ''));
+  text('brandVersion', actual?.version ? 'v' + releaseName(actual.version) : '');
+  text('appVersion', 'ARK Update Assistant · ' + (releaseName(actual?.version) || ''));
   $('feedback').disabled = !!sim;
   $('network').disabled = !!sim || s.busy;
   text('network', sim ? '网络 · 演示' : tr(s.network?.label || '网络设置') + ' ⚙');

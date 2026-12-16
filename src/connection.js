@@ -381,6 +381,40 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
       throw e;
     }
   }
+  // Spread concurrent work gradually across verified HTTPS candidates.
+  // Give cold nodes just one real chunk. Weight warm nodes by recent bytes/ms
+  // and outstanding requests, so a slow server can't own the whole queue.
+  function choose(pool,primary) {
+    const busy=pool.busy||0;
+    if (!slowSwitch || busy<2 || pool.testing || pool.nodes.length<2) return primary;
+    const width=Math.min(pool.nodes.length,Math.ceil(Math.sqrt(busy+1)));
+    let best=primary, score=(primary.rate||1)/((primary.busy||0)+1);
+    for(let i=1;i<width;i++){
+      const other=pool.nodes[(pool.cursor+i)%pool.nodes.length];
+      if(other.probe || other.retryAt>now()) continue;
+      if(!other.rate){
+        if(!other.busy) return other;
+        continue;
+      }
+      const next=other.rate/((other.busy||0)+1);
+      if(next>score){score=next;best=other;}
+    }
+    return best;
+  }
+  async function transfer(pool,node,d,hash,bytes,epoch) {
+    node.busy=(node.busy||0)+1;
+    pool.busy=(pool.busy||0)+1;
+    const start=now();
+    try {
+      const buf=await load(node,d,hash);
+      if(pool.failure) throw pool.failure;
+      if(bytes && epoch===pauseEpoch() && !paused()) {
+        const rate=bytes/Math.max(1,now()-start);
+        node.rate=node.rate ? node.rate*0.75+rate*0.25 : rate;
+      }
+      return buf;
+    } finally { node.busy--;pool.busy--; }
+  }
   // Measure aggregate compressed throughput, and keep per-request time for
   // comparison with a challenger. A trial consumes one *needed* chunk.
   function observe(pool,node,generation,start,bytes) {
@@ -395,7 +429,11 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
     s.n++;s.last=at;
     const elapsed=at-s.start;
     if (elapsed>=12000 && s.n>=4) {
-      if (s.bytes*1000/elapsed < 1024**2) pool.challenge={node,epoch:pauseEpoch(),rate:s.bytes/s.ms};
+      // Also compare when a high-throughput connection loses speed.
+      const speed=s.bytes*1000/elapsed;
+      if(speed<1024**2 || speed<(pool.best||0)*0.8 || !pool.busy)
+        pool.challenge={node,epoch:pauseEpoch(),rate:s.bytes/s.ms};
+      pool.best=Math.max(speed,(pool.best||0)*0.95);
       pool.stats=null;
     }
   }
@@ -413,7 +451,8 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
       pool.trials=(pool.trials||0)+1;
       const offset=1+(pool.trials-1)%(pool.nodes.length-1);
       const index=(generation+offset)%pool.nodes.length, candidate=pool.nodes[index];
-      report('当前节点持续低速，正在比较备用 HTTPS 节点。');
+      if(candidate.busy || candidate.retryAt>now()) return;
+      report('正在比较备用 HTTPS 下载节点。');
       const start=now();
       const buf=await load(candidate,d,hash);
       const elapsed=Math.max(1,now()-start);
@@ -421,6 +460,7 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
       if (pool.failure) throw pool.failure;
       if (pool.cursor===generation && current.epoch===pauseEpoch() && !pool.reason && !paused() && !user.cancelled?.()) {
         candidate.ready=true;
+        candidate.rate=bytes/elapsed;
         if (bytes/elapsed > current.rate*1.25) {
           const next=(generation+1)%pool.nodes.length;
           [pool.nodes[next],pool.nodes[index]]=[candidate,pool.nodes[next]];
@@ -450,6 +490,7 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
     const epoch=pauseEpoch();
     if (pool.epoch!==epoch) {
       pool.stats=pool.challenge=null;
+      pool.best=0;
       pool.epoch=epoch;
     }
     if (slowSwitch && pool.challenge && !pool.testing && compressed && length &&
@@ -468,7 +509,7 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
         // Probe with one real chunk. Other workers wait but fetch their own hashes.
         if (!node.ready) {
           if (!node.probe) {
-            node.probe = load(node, d, hash);
+            node.probe = transfer(pool,node,d,hash,compressed,epoch);
             try {
               const chunk = await node.probe;
               node.ready = true;
@@ -481,8 +522,27 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
           if (user.cancelled?.()) throw Error('已取消任务，保留已下载的数据块。');
         }
         if (pool.failure) throw pool.failure;
+        const selected=compressed && length ? choose(pool,node) : node;
+        if(selected!==node) {
+          try {
+            const chunk=await transfer(pool,selected,d,hash,compressed,epoch);
+            check(chunk?.length===length && sha(chunk)===hash,'下载块校验失败');
+            selected.ready=true;
+            if(!pool.multi){
+              pool.multi=true;
+              report('已启用多节点并行下载。');
+            }
+            return chunk;
+          } catch(e) {
+            if(!retryable(e) || pool.failure) throw e;
+            selected.retryAt=now()+30000;
+            selected.rate=0;
+            if(user.cancelled?.()) throw Error('已取消任务，保留已下载的数据块。');
+            onRetry();
+          }
+        }
         const start=now();
-        const result=await load(node,d,hash);
+        const result=await transfer(pool,node,d,hash,compressed,epoch);
         if (epoch===pauseEpoch()) observe(pool,node,generation,start,compressed);
         return result;
       } catch (e) {
@@ -491,7 +551,7 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
           throw e;
         }
         if (pool.cursor===generation) onRetry();
-        const attempts = Math.max(5,Math.min(16,pool.nodes.length));
+        const attempts = Math.max(5,pool.nodes.length);
         if (attempt >= attempts || Date.now()-started >= 180000) {
           if (user.httpChunks===true && length) return backup(pool,d,hash,length,e);
           pool.failure = e;
@@ -514,6 +574,7 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
         }
         if (pool.cursor === generation) {
           pool.stats=pool.challenge=null;
+          node.retryAt=now()+30000;
           pool.cursor++;
           report(
             '内容库 ' +

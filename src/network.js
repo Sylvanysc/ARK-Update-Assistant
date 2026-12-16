@@ -27,9 +27,11 @@ function endpoint(raw) {
 }
 function normalize(value) {
   check(['system', 'direct', 'manual'].includes(value?.mode), '请选择有效的网络模式。');
-  check(value.parallel===undefined || [0,4,8,12,16].includes(value.parallel), '请选择有效的下载并发数。');
+  check(value.parallel===undefined || (Number.isSafeInteger(value.parallel) && value.parallel>=0), '请选择有效的下载并发数。');
   check(value.slowSwitch===undefined || typeof value.slowSwitch==='boolean','请选择有效的节点切换设置。');
-  return { ...(value.parallel ? {parallel:value.parallel} : {}),
+  check(value.directChunks===undefined || typeof value.directChunks==='boolean','请选择有效的下载线路。');
+  return { ...(value.mode!=='direct' && value.directChunks ? {directChunks:true} : {}),
+    ...(value.parallel ? {parallel:value.parallel} : {}),
     ...(value.slowSwitch===false ? {slowSwitch:false} : {}),
     mode: value.mode, address: value.mode === 'manual' ? endpoint(value.address?.trim()) : '',
     ...(value.mode==='direct' && value.httpChunks===true ? {httpChunks:true} : {}) };
@@ -50,7 +52,12 @@ function windows() {
   };
 }
 function resolveRoute(config, read = windows, env = process.env) {
-  const { mode, address } = normalize(config);
+  const settings=normalize(config);
+  const route=resolveBase(settings,read,env);
+  if(settings.directChunks && (route.proxy || route.pac))route.directChunks=true;
+  return route;
+}
+function resolveBase({mode,address},read,env) {
   if (mode === 'manual') return { proxy: address, label: '手动代理' };
   if (mode === 'direct') return { label: '直连' };
   const win = read();
@@ -117,10 +124,10 @@ function activate(route, pac = pacFor, useGlobal = true) {
   const previous = https.globalAgent;
   const destinations = new Map(),
     agents = new Map();
-  function select(host, port) {
-    const key = host + ':' + port;
+  function select(host, port, direct) {
+    const key = (direct?'chunk:':'default:') + host + ':' + port;
     if (destinations.has(key)) return destinations.get(key);
-    const proxy = route.pac
+    const proxy = direct ? undefined : route.pac
       ? pac(host, port)
       : route.bypass && bypassed(host, port, route.bypass)
         ? ''
@@ -133,12 +140,18 @@ function activate(route, pac = pacFor, useGlobal = true) {
     destinations.set(key, instance);
     return instance;
   }
-  const agent = new https.Agent();
+  // ClientRequest decides whether to send Connection: close before dispatch.
+  // Both the dispatcher and the destination pool must advertise keep-alive.
+  const agent = new https.Agent({keepAlive:true});
   let done = false;
   agent.addRequest = (req, opts) => {
     try {
       check(!done, '更新网络会话已关闭。');
-      const selected = select(opts.hostname || opts.host, opts.port || 443);
+      // Only a Steam chunk GET may opt out of the selected proxy. Keep the
+      // login, key, authorization and manifest routes on the configured agent.
+      const direct=route.directChunks && req.method==='GET' &&
+        /^\/depot\/\d+\/chunk\/[a-f0-9]{40}(?:\?|$)/i.test(req.path);
+      const selected = select(opts.hostname || opts.host, opts.port || 443,direct);
       req.agent = selected;
       selected.addRequest(req, opts);
     } catch (e) {

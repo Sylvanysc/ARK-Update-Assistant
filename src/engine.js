@@ -260,6 +260,23 @@ function cached(g, j, op) {
   const b = fs.readFileSync(p);
   return sha(b) === op.sha ? b : null;
 }
+// Flush and rename outside the main event loop. Never expose partial data
+// to a subsequent scan or allow writing game files before all flushes finish.
+async function storeChunk(file,bytes) {
+  const temp=file+'.'+crypto.randomUUID()+'.tmp';
+  const handle=await fs.promises.open(temp,'wx');
+  try {
+    try {
+      await handle.writeFile(bytes);
+      await handle.sync();
+    } finally { await handle.close(); }
+    await fs.promises.rename(temp,file);
+  } catch(err) {
+    await fs.promises.unlink(temp).catch(()=>{});
+    throw err;
+  }
+}
+
 // Rolling compressed bytes/s. A timer can expire samples even if a CDN stalls.
 function downloadMeter(now=()=>performance.now()) {
   let start=now(), total=0;
@@ -284,12 +301,15 @@ function downloadMeter(now=()=>performance.now()) {
 // Use verified network completions, not individual latency or local cache hits.
 // Multiple workers may have waited for the very same initial server probe.
 async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, options={}) {
-  const capacity = () => Math.max(1, Math.min(16, Math.floor((os.freemem()-GiB)/(128*2**20)) || 1));
+  // Keep room for the OS and per-transfer encrypted, decoded and pending
+  // write buffers. No fixed connection ceiling, including on a proxy.
+  const capacity = () => Math.max(1, Math.floor((os.freemem()-1.125*GiB)/(64*2**20)));
   const manual=options.parallel || 0, now=options.now || (()=>performance.now());
   for (const j of jobs) {
     folder(path.join(g.work, String(j.d.id)));
     const iter = j.downloads.values();
-    let target=manual || 4, limit=Math.min(target,capacity()), error;
+    let target=manual || 8, limit=Math.min(target,capacity()), error;
+    let lastLimit=0, plateau=0;
     let start=now(), count=0, retries=0, bytes=0, previous=0, declines=0;
     function sample(size,retried) {
       const time=now(), elapsed=time-start;
@@ -297,23 +317,32 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       if (retried) retries++;
       if (!manual && (retries>=Math.max(2,Math.ceil(limit/2)) || count>=Math.max(4,2*limit) || (count>=2 && elapsed>=8000))) {
         const rate=bytes/Math.max(1,elapsed);
-        declines=elapsed>1000 && previous && rate<previous*0.65 ? declines+1 : 0;
+        const measured=elapsed>=250 && previous>0;
+        declines=measured && rate<previous*0.8 ? declines+1 : 0;
+        // Stop climbing once extra connections stop buying throughput. Probe
+        // again periodically so a temporary bottleneck doesn't pin the window.
+        if(measured && limit>lastLimit && rate<previous*1.06) plateau=3;
+        lastLimit=limit;
         if (retries>=2 && retries*4>=count) {
           target=Math.max(1,Math.floor(limit/2));
           declines=0;
         } else if (declines>=2) {
-          target=Math.max(4,limit-2);
+          target=Math.max(1,Math.floor(limit*0.8));
+          plateau=2;
           declines=0;
+        } else if (plateau>0) {
+          plateau--;
         } else if (!retries && !declines) {
           // Probe upward even when successful chunks take several seconds.
-          target=Math.min(16,limit+2);
+          target=limit+Math.max(1,Math.ceil(limit/2));
         }
-        previous=elapsed>1000 ? rate : 0;
+        previous=elapsed>=250 ? rate : 0;
         start=time;count=0;bytes=0;retries=0;
       }
       limit=Math.min(target,capacity());
     }
-    async function transfer(op) {
+    let writing=0;
+    async function transfer(op,pump) {
       await gate();
       if (error) return;
       step(0,j.d,op.file);
@@ -322,21 +351,27 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
         let retried=false;
         const buf=await fetch(j.d,op.sha,op.len,()=>{retried=true;},op.compressed);
         check(buf.length === op.len && sha(buf) === op.sha, '下载块校验失败');
-        atomic(cacheFile(g,j,op),buf);
         received=op.compressed;
         sample(received,retried);
+        // Network slots are independent of queued flushes. Apply disk backpressure
+        // at one window of pending writes and await every write on cancellation.
+        writing++;
+        try {
+          pump();
+          await (options.storeChunk || storeChunk)(cacheFile(g,j,op),buf);
+        } finally { writing--; }
       }
       step(op.compressed,j.d,op.file,received);
     }
     await new Promise(resolve => {
       let active=0, exhausted=false, last=0;
       function pump() {
-        while (!error && !exhausted && active<limit) {
+        while (!error && !exhausted && active-writing<limit && writing<=limit) {
           const item=iter.next();
           if (item.done) { exhausted=true; break; }
           if (last!==limit) { last=limit; windowChanged(limit); }
           active++;
-          transfer(item.value).catch(e=>{ error ??= e; }).finally(()=>{
+          transfer(item.value,pump).catch(e=>{ error ??= e; }).finally(()=>{
             active--;
             pump();
           });

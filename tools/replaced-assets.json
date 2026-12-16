@@ -4,5 +4,11 @@
     "id": 879632487,
     "download_count": 33,
     "digest": "sha256:6b393f69ec3409e3d1bc193212fb45bf689d30b218cc87d70bd3bf46e9427050"
+  },
+  {
+    "tag": "v0.7.4",
+    "id": 883743390,
+    "download_count": 102,
+    "digest": "sha256:d8ad032bf60e337abbb061b18834717419c1138d8dc7b2c7bdfe7c7d1b5868bc"
   }
 ]

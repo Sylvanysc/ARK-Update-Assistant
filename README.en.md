@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　ARK: Survival Ascended on Steam · Windows x64
 
-**[Download v0.7.4 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.4/ARK-Update-Assistant-v0.7.4-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.4)
+**[Download v0.7.4 R2 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.4/ARK-Update-Assistant-v0.7.4-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.7.4)
 
 Why does Steam need so much free space for a small download? Even a small patch can require room to rebuild a large game archive. ARK Update Assistant reuses data already on disk, downloads missing chunks and writes them back to existing files in place.
 
@@ -13,10 +13,13 @@ In the demo below, the assistant downloads **1.70 GiB** and writes **188 GiB** i
 > [!WARNING]
 > **Back up your saves first.** In-place updates do not keep a full rollback copy. A power loss or forced shutdown may require a repair or a fresh download through Steam. Local scans and simulated patches passed on v0.7.4. A live Steam patch has yet to be tested end to end on this version.
 
-## What’s new in v0.7.4
+## What’s new in v0.7.4 R2
 
-- **Parallel downloads** · Auto uses throughput and retries to adjust between 1 and 16 requests. A slow first response no longer forces repeated reductions. In **Network settings**, choose a manual limit of 4, 8, 12 or 16. Low memory can reduce either limit.
-- **Automatic CDN switching** · If throughput stays below 1 MiB/s for at least 12 seconds over four or more samples, the assistant can try the next required chunk on another HTTPS server. It switches only when that request is over 25% faster than the baseline. See Activity for the result. This option is on by default.
+Already using v0.7.4? Finish any active update first, then download the ZIP again and extract it to a new folder. Look for **v0.7.4 R2** in the header.
+
+- **Concurrency** · Choose Auto, a preset or a positive custom value in Network settings. The fixed limit of 16 is gone. Auto adapts to throughput and retries. Low memory and queued disk writes can reduce active downloads.
+- **Multiple servers and persistent connections** · The assistant distributes chunks by server speed and load, reuses HTTPS connections and proxy tunnels, and overlaps downloads with cache writes. It checks all required chunks before modifying game files.
+- **Split routing** · Downloads follow your selected route by default. If sign-in works through a proxy but downloads are slow, try **Direct connection for game chunks only** in Network settings. Sign-in and manifests keep their existing route. Steam download servers can see your direct IP. Clear the checkbox if that route fails.
 - **Download progress** · Speed uses the last 10 seconds of verified network data, excluding local cache hits. The ETA covers downloads only.
 - **ARK-1109** · The assistant now shows Steam’s installation state and specific next steps. For StateFlags 1558, keep the download paused, exit Steam and ARK completely, then rescan in online mode.
 

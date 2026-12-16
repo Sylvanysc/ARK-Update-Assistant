@@ -349,6 +349,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       ctx.directoryReport = row=>log('内容目录',row);
       s.network.label = route.label;
       log('本次网络 · ' + route.label);
+      if (route.directChunks) log('游戏数据块使用直连。');
       ctx.network = network.activate(route);
       phase(
         'auth',

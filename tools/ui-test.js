@@ -185,7 +185,9 @@ async function captureDialog(dialog, path) {
     assert.equal(await page.getByText('跟随系统', { exact: true }).getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('#parallel').inputValue(),'0');
     assert(await page.locator('#slowSwitch').isChecked());
-    await page.locator('#parallel').selectOption('8');
+    await page.locator('#parallel').selectOption('custom');
+    await page.locator('#customParallel').fill('37');
+    await page.locator('#directChunks').check();
     await page.locator('#slowSwitch').uncheck();
     await page.getByText('手动指定', { exact: true }).click();
     await page.locator('#proxyAddress').fill('http://user:pass@example.invalid');
@@ -196,10 +198,14 @@ async function captureDialog(dialog, path) {
     await page.getByText('保存网络设置').click();
     await page.locator('#modal').waitFor({ state: 'hidden' });
     assert.equal(db.network().mode, 'manual');
-    assert.equal(db.network().parallel,8);
+    assert.equal(db.network().parallel,37);
+    assert.equal(db.network().directChunks,true);
     assert.equal(db.network().slowSwitch,false);
     await settings.click();
-    assert.equal(await page.locator('#parallel').inputValue(),'8');
+    assert.equal(await page.locator('#parallel').inputValue(),'custom');
+    assert.equal(await page.locator('#customParallel').inputValue(),'37');
+    assert(await page.locator('#directChunks').isChecked());
+    await page.locator('#directChunks').uncheck();
     assert(!await page.locator('#slowSwitch').isChecked());
     await page.locator('#parallel').selectOption('0');
     await page.locator('#slowSwitch').check();
@@ -212,6 +218,7 @@ async function captureDialog(dialog, path) {
       await page.getByText('保存网络设置').click();
       await page.locator('#modal').waitFor({ state: 'hidden' });
       assert.equal(db.network().mode, mode);
+      assert.equal(db.network().directChunks,undefined);
       assert.equal(db.network().parallel,undefined);
       assert.equal(db.network().slowSwitch,undefined);
       if (mode === 'direct') {

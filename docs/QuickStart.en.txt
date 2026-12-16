@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · v0.7.4 local test build
+ARK Update Assistant · Windows x64 · v0.7.4 R2
 https://github.com/Sylvanysc/ARK-Update-Assistant/blob/main/README.en.md
 
 Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open and use the page in your default browser. Never share the local URL, QR codes, account details or verification codes.
@@ -20,8 +20,9 @@ ARK-3207 means the previous manifest could not be retrieved. Check account acces
 Installation and recovery
 
 Expand Update readiness to inspect each check. Choose game folder offers detected installations first. Use Browse for another folder to open the Windows picker. If multiple copies are found, select an installation or choose the ARK folder under steamapps / common. This choice lasts for one session. Redirected paths and symbolic links remain unsupported.
-In Network settings choose Auto (default, 1–16) or a manual limit of 4, 8, 12 or 16 parallel downloads. Low memory can reduce either limit. Speed uses verified compressed bytes received in the last 10 seconds, excluding cache hits. The ETA covers downloads only.
-Automatic switching is on by default. If throughput stays below 1 MiB/s with enough samples, the next required chunk tests an alternate HTTPS server. It must be over 25% faster to switch. See Activity for results.
+Concurrency · Choose Auto, a preset or a positive custom value in Network settings. The fixed limit of 16 is gone. Auto adapts to throughput and retries. Low memory and queued disk writes can reduce active downloads.
+Multiple servers and persistent connections · The assistant distributes chunks by server speed and load, reuses HTTPS connections and proxy tunnels, and overlaps downloads with cache writes. It checks all required chunks before modifying game files.
+Split routing · Downloads follow your selected route by default. If sign-in works through a proxy but downloads are slow, try Direct connection for game chunks only in Network settings. Sign-in and manifests keep their existing route. Steam download servers can see your direct IP. Clear the checkbox if that route fails.
 For ARK-1109, check StateFlags. For 1558, keep downloads paused, exit Steam and the game completely and rescan in online mode. Back up saves before confirming. Never edit the installation record. If still blocked, follow the prompt in Steam.
 The assistant tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
 

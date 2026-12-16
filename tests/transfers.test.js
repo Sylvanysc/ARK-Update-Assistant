@@ -23,11 +23,11 @@ function temp(t) {
 }
 test('options survive restart, old preferences default to automatic, malformed input is rejected',t=>{
   const dir=temp(t), profile=()=>require('../src/profile').profile(dir);
-  for(const parallel of [4,8,12,16]){
+  for(const parallel of [1,4,8,12,16,17,32,64,96]){
     const cfg={mode:'direct',address:'',parallel,slowSwitch:false};
     profile().saveNetwork(cfg);assert.deepEqual(profile().network(),cfg);
   }
-  for(const parallel of [-1,'4',6,17,1.1])assert.throws(()=>normalize({mode:'system',parallel}));
+  for(const parallel of [-1,'4',Number.MAX_SAFE_INTEGER+1,Infinity,1.1])assert.throws(()=>normalize({mode:'system',parallel}));
   assert.throws(()=>normalize({mode:'direct',slowSwitch:'false'}));
   assert.deepEqual(normalize({mode:'system',parallel:0,slowSwitch:true}),{mode:'system',address:''});
 });
@@ -46,7 +46,7 @@ async function simulate(t,config,first,rest,memory=8) {
   };
   let done=false,fail;
   const job={d,downloads};
-  const task=E.prefetch({work},[job],fetch,noop,noop,n=>windows.push(n),{...config,now:()=>time})
+  const task=E.prefetch({work},[job],fetch,noop,noop,n=>windows.push(n),{...config,now:()=>time,storeChunk:L.atomic})
     .catch(e=>{fail=e;}).finally(()=>{done=true;});
   while(!done){
     await new Promise(resolve=>setImmediate(resolve));
@@ -70,6 +70,28 @@ test('manual mode holds eight transfers despite latency and retry signals',async
   const {peak,windows}=await simulate(t,{parallel:8,failures:6},9100,9100);
   assert.equal(peak,8);assert.deepEqual(windows,[8]);
 });
+test('network can proceed while a flush is pending, but prefetch waits for it',async t=>{
+  const work=temp(t);
+  const data=[Buffer.from('a'),Buffer.from('b')];
+  const downloads=new Map(data.map(b=>[L.sha(b),{sha:L.sha(b),len:1,compressed:1}]));
+  let release,completed=false,calls=0;
+  const held=new Promise(resolve=>{release=resolve;});
+  const rename=fs.promises.rename;
+  t.mock.method(fs.promises,'rename',async(from,to)=>{
+    if(to.endsWith(L.sha(data[0])+'.chunk'))await held;
+    await rename(from,to);
+  });
+  const task=E.prefetch({work},[{d,downloads}],async()=>data[calls++],noop,noop,noop,{parallel:1})
+    .then(()=>{completed=true;});
+  await new Promise(resolve=>setImmediate(resolve));
+  try { assert.equal(calls,2); assert(!completed); } finally { release();await task; }
+  assert(completed);
+  await E.prefetch({work},[{d,downloads}],()=>assert.fail(),noop,noop);
+});
+test('automatic and custom windows can exceed 16 on a healthy link',async t=>{
+  assert((await simulate(t,{},50,50)).peak>16);
+  assert.equal((await simulate(t,{parallel:37},80,80)).peak,37);
+});
 test('critical memory pressure still bounds manual requests',async t=>{
   assert.equal((await simulate(t,{parallel:16},10,10,1.2)).peak,1);
 });
@@ -90,6 +112,26 @@ function cdn({enabled=true,primary=4000,alternative=300,invalid=false,failure,on
   const run=async(n=9)=>{for(let i=0;i<n;i++)assert.equal(await fetch(d,sha,data.length,noop,data.length),data);};
   return {run,calls,log,resume:()=>{epoch++;time+=20000;}};
 }
+test('parallel requests distribute required chunks across HTTPS hosts, without duplicating downloads',async()=>{
+  const s=cdn({primary:50,alternative:50});
+  await s.run(1);
+  await Promise.all(Array.from({length:12},()=>s.run(1)));
+  assert.equal(s.calls.length,13);
+  assert(s.calls.includes('b'));
+  const single=cdn({primary:50,enabled:false});
+  await Promise.all(Array.from({length:12},()=>single.run(1)));
+  assert(!single.calls.includes('b'));
+});
+test('a failed secondary does not disable the primary; a 429 stops further scheduling',async()=>{
+  for (const status of [502,429]) {
+    const s=cdn({primary:50,failure:'HTTP '+status});
+    await s.run(1);
+    const results=await Promise.allSettled(Array.from({length:8},()=>s.run(1)));
+    assert.equal(s.calls.filter(x=>x==='b').length,1);
+    if (status===502) assert(results.every(r=>r.status==='fulfilled'));
+    else await assert.rejects(s.run(1),/429/);
+  }
+});
 test('a pause discards queued speed trials before any new requests',async()=>{
   const s=cdn();await s.run(5);s.resume();await s.run(2);
   assert.deepEqual(s.calls,Array(7).fill('a'));

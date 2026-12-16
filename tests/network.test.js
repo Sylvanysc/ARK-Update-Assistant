@@ -63,6 +63,27 @@ test('system prefers Windows HTTPS proxy, respects exceptions, falls back to env
   ])
     assert.throws(() => normalize(manual(address)));
 });
+test('proxy dispatcher allows connection reuse and split routing only for game chunks',()=>{
+  const cfg=normalize({...manual('127.0.0.1:1234'),directChunks:true});
+  assert.equal(cfg.directChunks,true);
+  assert.throws(()=>normalize({...cfg,directChunks:'yes'}));
+  assert.equal(normalize({mode:'direct',directChunks:true}).directChunks,undefined);
+  const route=resolveRoute(cfg);
+  const h=activate(route,undefined,false);
+  try {
+    assert.equal(h.agent.keepAlive,true);
+    const req=path=>{
+      const r=https.request({hostname:'localhost',port:1,path,agent:h.agent});
+      r.on('error',()=>{});r.destroy();
+      return r.agent;
+    };
+    const auth=req('/login'), chunk=req('/depot/2399831/chunk/'+'a'.repeat(40)+'?test=1');
+    assert.equal(auth,req('/depot/2399831/manifest/1234'));
+    assert.equal(auth,req('/depot/2399831/chunk/invalid'));
+    assert.notEqual(auth,chunk);
+    assert.equal(chunk,req('/depot/2399831/chunk/'+'b'.repeat(40)));
+  }finally{h.close();}
+});
 test('local proxy receives both explicit-agent HTTPS and steam-user CDN CONNECT; cleanup restores the process', async (t) => {
   const seen = [],
     proxy = http.createServer(),

@@ -154,18 +154,20 @@ test('adaptive downloads grow on healthy transfers and reduce on retries without
   for(let i=0;i<160;i++){const b=Buffer.from('data-'+i);data.set(L.sha(b),b);}
   const downloads=new Map([...data].map(([sha,b])=>[sha,{sha,len:b.length,compressed:b.length}]));
   const calls=new Set();
-  let active=0,peak=0,after=0;
+  let active=0,peak=0;
+  const windows=[];
   const fetch=async(dep,sha,len,slow)=>{
     assert(!calls.has(sha));calls.add(sha);
     const i=calls.size;
     active++;peak=Math.max(peak,active);
     if (i>=80 && i<115) slow?.();
-    if (i>=110 && i<125) after=Math.max(after,active);
+    // The larger window may still have requests in flight at call 110.
+    // Check the effective dispatch window after the retry wave below.
     await new Promise(resolve=>setImmediate(resolve));
     active--;return data.get(sha);
   };
-  await E.prefetch({work},[{d,downloads}],fetch,noop,noop);
-  assert.equal(calls.size,160);assert(peak>4 && peak<=16,'peak '+peak);
-  assert(after<peak,'after '+after);
+  await E.prefetch({work},[{d,downloads}],fetch,noop,noop,n=>windows.push({at:calls.size,n}),{storeChunk:L.atomic});
+  assert.equal(calls.size,160);assert(peak>16 && peak<=calls.size,'peak '+peak);
+  assert(windows.some(w=>w.at>=80 && w.at<150 && w.n<peak),JSON.stringify(windows));
 });
 
