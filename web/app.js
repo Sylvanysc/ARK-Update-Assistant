@@ -143,6 +143,7 @@ function detail() {
 function networkSettings() {
   if (sim || !actual?.network || actual.busy) return;
   modal('network', '网络设置');
+  if(actual.mode==='client')note('这里的代理和并发设置仅用于独立下载。客户端下载由 Steam 管理。');
   const current = actual.network;
   const choices = element('div', '', 'methods');
   const help = element('p', '', 'methodHint');
@@ -326,7 +327,9 @@ let expanded = false, lastScan = '', lastHistory = '', lastChoices = '';
 function checks(s) {
   const a = s.prep || {};
   const steps = [['Steam 游戏库',a.libraries>0],['游戏安装',!!a.installed],['已安装内容库',a.depots>0]];
-  if (s.mode==='online' && a.installed && s.phase!=='current') {
+  if(s.mode==='client' && a.installed && s.phase!=='current'){
+    steps.push(['目标版本',!!a.target],['内容清单',!!a.manifests],['磁盘空间',!!a.space]);
+  } else if (s.mode==='online' && a.installed && s.phase!=='current') {
     steps.push(['在线目标版本',!!a.target],['官方内容清单',!!a.manifests],['磁盘空间',!!a.space]);
   } else if (a.pending) steps.push(['目标版本',!!a.target],['差分文件',!!a.delta],
     ['内容清单',!!a.manifests],['磁盘空间',!!a.space]);
@@ -337,7 +340,12 @@ function paintPrep(s) {
   if (sim) return;
   $('inspectManifest').hidden=!(s.manifestCheck||s.comparison);
   const legacy=s.mode==='legacy';
-  $('changeMode').hidden=!s.install || s.phase==='finished';
+  const clientMode=s.mode==='client';
+  $('switchClient').hidden=!s.install || s.phase==='finished';
+  $('switchClient').disabled=!!s.busy;
+  text('switchClient',clientMode?'备用 · 独立下载':'切回 Steam 客户端');
+  $('switchClient').onclick=()=>send(clientMode?'scan-online':'scan-client');
+  $('changeMode').hidden=clientMode || !s.install || s.phase==='finished';
   $('changeMode').disabled=!!s.busy;
   text('changeMode',legacy?'切回在线规划':'备用方案 · Steam 预下载');
   $('changeMode').onclick=()=>send(legacy?'scan-online':'scan-legacy');
@@ -535,13 +543,13 @@ function showBackup(review) {
   modal(review ? 'review' : 'backup', review ? '更新前备份' : '备份存档');
   if (review) {
     reviewShown = true;
-    if (!sim && actual.mode==='online') {
+    if (!sim && actual.mode!=='legacy') {
       const {install,totals,recovery}=actual;
-      note([tr(recovery?'继续未完成的更新':'在线规划'),install.build+' → '+install.target].join(' · '));
+      note([tr(recovery?'继续未完成的更新':actual.mode==='client'?'Steam 客户端下载':'在线规划'),install.build+' → '+install.target].join(' · '));
       note([tr('网络下载')+' '+bytes(totals.download),tr('建议预留空间')+' '+bytes(totals.needed)].join('  ·  '));
       if (scratchSummary(totals)) note(scratchSummary(totals));
     }
-    note('已通过 Steam 授权，尚未开始更新。正常更新不会改写存档，仍建议先备份。');
+    note(!sim && actual.mode==='client'?'确认后由 Steam 下载，完成后会请求退出 Steam。请先保存其他游戏并备份存档。':'已通过 Steam 授权，尚未开始更新。正常更新不会改写存档，仍建议先备份。');
   }
   note(sim ? '演示模式 · 仅模拟备份，不会写入文件。' :
     '请先退出游戏。每次单独保存地图、角色、跨图数据和配置，跳过缓存与日志。备份可能包含私人设置，请妥善保管。');
@@ -810,7 +818,7 @@ function paint(s) {
   $('dot').className = s.steam.active ? 'ok' : '';
   text(
     'auth',
-    s.authorized ? '助手已授权' : p === 'auth' ? '助手登录中' : s.saved ? '已保存登录' : '助手未授权',
+    s.mode==='client' ? 'Steam 客户端下载' : s.authorized ? '助手已授权' : p === 'auth' ? '助手登录中' : s.saved ? '已保存登录' : '助手未授权',
   );
   $('forget').hidden = !s.saved;
   $('forget').disabled = !!s.busy;
@@ -866,7 +874,8 @@ function paint(s) {
     bind('main', '登录并检查更新', authorize);
     bind('alt', '重新检测', () => send('scan'));
   } else if (p === 'ready') {
-    bind('main', s.recovery ? '恢复更新' : '登录并准备更新', authorize);
+    if(s.mode==='client')bind('main',s.recovery?'恢复更新':'准备更新',()=>send('start'));
+    else bind('main', s.recovery ? '恢复更新' : '登录并准备更新', authorize);
     bind('alt', '重新检测', () => send('scan'));
   } else if (p === 'auth') {
     bind('main', s.qr ? '显示二维码' : '正在连接…', s.qr ? () => qr(s) : null);
@@ -916,7 +925,7 @@ function paint(s) {
   $('bars').replaceChildren(...bars);
   text(
     'hint',
-    p === 'download' && s.downloadWindow
+    p === 'download' && s.mode==='client' ? tr('Steam 客户端下载')+' · '+tr('已验证的数据块可续用') : p === 'download' && s.downloadWindow
       ? tr('下载并发上限') + ' ' + s.downloadWindow + ' · ' +
         (s.network?.parallel ? tr('手动设置')+' '+s.network.parallel : tr('根据网络和可用内存自动调整')) +
         (!s.paused && s.speed>0 && t?.download>d.download ?
@@ -924,7 +933,7 @@ function paint(s) {
       : p === 'old'
       ? tr('旧文件检查') + ' ' + Math.floor((100 * (d.old || 0)) / (t.old || 1)) + '%'
       : p === 'current'
-        ? s.mode==='online' ? s.message : '依据本机记录。若 Steam 刚发布更新，请先刷新下载页。'
+        ? s.mode!=='legacy' ? s.message : '依据本机记录。若 Steam 刚发布更新，请先刷新下载页。'
         : '写入和校验显示处理量，不计入额外空间。',
   );
   text('free', g ? (g.free / GiB).toFixed(1) : '—');
@@ -1271,6 +1280,8 @@ let lastAttempt = null;
 for (const gate of document.querySelectorAll('.readGate')) {
   gate.onclick = () => {
     if (!gate.querySelector('button').disabled) return;
+    syncReading();
+    if (!gate.querySelector('button').disabled) return;
     const now = performance.now();
     if (lastAttempt !== null && now - lastAttempt < 2000) {
       text('readHint', '你确定你看完了？');
@@ -1282,8 +1293,8 @@ for (const gate of document.querySelectorAll('.readGate')) {
 $('previewQr').onclick = previewQr;
 function showNotice() {
   if (notice.open) return;
-  resetReading();
   notice.showModal();
+  resetReading();
   reading.focus({ preventScroll: true });
 }
 function resetReading() {
@@ -1302,17 +1313,29 @@ function resetReading() {
   );
   $('readProgress').value = 0;
   reading.scrollTop = 0;
+  requestAnimationFrame(syncReading);
 }
-reading.onscroll = () => {
+function syncReading() {
+  if (!notice.open || !reading.clientHeight || !understood.disabled) return;
   const limit = reading.scrollHeight - reading.clientHeight;
-  if (!notice.open || limit <= 0) return;
-  $('readProgress').value = (100 * reading.scrollTop) / limit;
-  if (understood.disabled && reading.scrollTop > 0 && reading.scrollTop >= limit - 1) {
+  // Scroll offsets can be fractional while the two heights are integers.
+  // Never unlock at the top of a scrollable notice, even with tiny overflow.
+  const end = limit <= 0 || (reading.scrollTop > 0 && limit - reading.scrollTop <= 3);
+  $('readProgress').value = end ? 100 : Math.min(99, 100 * reading.scrollTop / limit);
+  if (end) {
     understood.disabled = dismiss.disabled = false;
     $('readHint').classList.remove('reminder');
     text('readHint', '已到达底部，可以确认阅读。');
   }
-};
+}
+reading.addEventListener('scroll', syncReading);
+reading.addEventListener('scrollend', syncReading);
+window.addEventListener('resize', syncReading);
+if (typeof ResizeObserver === 'function') {
+  const observer = new ResizeObserver(syncReading);
+  observer.observe(reading);
+  observer.observe(reading.lastElementChild);
+}
 async function setNotice(key) {
   try {
     actual = await request(key);
@@ -1349,11 +1372,11 @@ $('privacy').onclick = () => {
 };
 $('help').onclick = () => {
   modal('help', '使用与隐私');
-  note('1. 默认在线规划，无需 Steam 预下载。若旧版清单不可用，可切换到备用方案，在 Steam 开始更新，准备完成后暂停并退出，再重新检测。');
+  note('1. 保持 Steam 登录，暂停 ARK 下载并退出游戏。助手会核对本体和所有已安装 DLC 的清单。');
   note(
-    '2. 退出游戏后可单独备份存档。更新前请退出 Steam，扫码或在助手控制台登录。助手不读取 Steam 客户端的登录令牌。',
+    '2. 选择备份或跳过，确认后由 Steam 下载。完成后助手将请求退出 Steam。写入时请勿启动 Steam 或游戏。',
   );
-  note('3. 登录成功后先备份或勾选跳过，再点「确认更新」。可打开实时终端查看文件。下载可暂停，写入时请保持供电，完成后再打开 Steam。');
+  note('3. 客户端缺少清单或无法下载时，切换独立下载并退出 Steam，再登录助手。网络设置仅控制助手自身的请求。');
   note(
     '本工具只监听本机。可在状态栏忘记登录，在页脚重新打开安全声明。中断后若版本或清单已变化，请使用 Steam 验证文件。',
   );

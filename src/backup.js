@@ -11,28 +11,67 @@ function fail(code) {
   throw Object.assign(new Error(code), { backupCode: code });
 }
 
-// Only a native folder picker can supply the destination. No commands or
-// filesystem paths are accepted from the dashboard.
-async function choose(language, game = false, initial = '') {
-  const ps = L.system('WindowsPowerShell\\v1.0\\powershell');
+// The shell creates its own modal HWND. Elevating just the invisible form
+// leaves that popup behind the browser on some Windows configurations.
+const bringPickerForward = `
+Add-Type -Namespace Ark -Name Picker -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern System.IntPtr GetLastActivePopup(System.IntPtr owner);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool IsWindowVisible(System.IntPtr hwnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool SetForegroundWindow(System.IntPtr hwnd);
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern bool SetWindowPos(System.IntPtr hwnd, System.IntPtr after,
+    int x, int y, int width, int height, uint flags);
+'@
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 100
+$timer.Add_Tick({
+  $popup = [Ark.Picker]::GetLastActivePopup($owner.Handle)
+  if ($popup -eq $owner.Handle -or ![Ark.Picker]::IsWindowVisible($popup)) { return }
+  # HWND_TOPMOST, SWP_NOSIZE | SWP_NOMOVE. Stop after the initial raise.
+  if ([Ark.Picker]::SetWindowPos($popup,[IntPtr](-1),0,0,0,0,3)) {
+    $timer.Stop()
+    [void][Ark.Picker]::SetForegroundWindow($popup)
+  }
+})
+$timer.Start()
+`;
+
+function pickerScript(language, game) {
   const title = game ? (language === 'zh' ? '请选择 steamapps 下 common 中的 ARK 游戏文件夹。' : 'Choose the ARK game folder inside steamapps / common.') : language === 'zh' ? '选择一个游戏安装目录以外的存档备份文件夹' : 'Choose a backup folder outside the game directory';
-  const script = [
+  return [
     "$ErrorActionPreference='Stop'",
     'Add-Type -AssemblyName System.Windows.Forms',
     '[System.Windows.Forms.Application]::EnableVisualStyles()',
     '$owner=New-Object System.Windows.Forms.Form',
-    '$owner.ShowInTaskbar=$false',
+    "$owner.Text='" + title + "'",
+    '$owner.ShowInTaskbar=$true',
+    '$owner.StartPosition="Manual"',
+    '$area=[Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position).WorkingArea',
+    '$owner.SetBounds($area.X+($area.Width-320)/2,$area.Y+($area.Height-220)/2,320,220)',
     '$owner.TopMost=$true',
     '$owner.Opacity=0',
+    '$timer=$null',
+    'try {', bringPickerForward, '} catch { if ($timer) { $timer.Dispose() }; $timer=$null }',
     '$owner.Show()',
+    '$owner.Activate()',
     '$dialog=New-Object System.Windows.Forms.FolderBrowserDialog',
     ...(game ? ['$dialog.ShowNewFolderButton=$false',
       'if ($env:ARK_GAME_INITIAL) { $dialog.SelectedPath=$env:ARK_GAME_INITIAL }'] : []),
     "$dialog.Description='" + title + "'",
     'try { if ($dialog.ShowDialog($owner) -eq [Windows.Forms.DialogResult]::OK) {',
     '[Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath)))',
-    '} } finally { $dialog.Dispose(); $owner.Dispose() }',
+    '} } finally { if ($timer) { $timer.Dispose() }; $dialog.Dispose(); $owner.Dispose() }',
   ].join('\n');
+}
+
+// Only a native folder picker can supply the destination. No commands or
+// filesystem paths are accepted from the dashboard.
+async function choose(language, game = false, initial = '') {
+  const ps = L.system('WindowsPowerShell\\v1.0\\powershell');
+  const script = pickerScript(language, game);
   const { stdout } = await promisify(execFile)(ps,
     ['-NoProfile', '-NoLogo', '-STA', '-NonInteractive', '-Command', script],
     { env:{...process.env,ARK_GAME_INITIAL:game ? initial : ''}, windowsHide: true, timeout: 300000, maxBuffer: 65536, cwd: path.dirname(ps) });
@@ -121,4 +160,4 @@ async function snapshot(g, folder, progress = () => {}) {
   }
   return { name, bytes, total, count: files.length, files: files.length };
 }
-module.exports = { choose, snapshot, destination };
+module.exports = { choose, snapshot, destination, pickerScript };

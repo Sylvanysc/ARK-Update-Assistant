@@ -198,6 +198,10 @@ async function space(g,plan,recover,writing=false) {
       check(plain(marker).size === Buffer.byteLength(id) && fs.readFileSync(marker,'utf8') === id,'Invalid plan');
       allocated = await layoutOps.allocated(g,jobs,id);
       for (const j of jobs) for (const f of j.plan.files) {
+        if (j.missing?.includes(f)) {
+          if (writing && installPath(confined(g.root,f.filename)).size===f.size) allocated+=f.size;
+          continue;
+        }
         if (f.size <= f.oldSize) continue;
         const st = installPath(confined(g.root,f.filename));
         if (st.size === f.size) allocated += Math.max(0,Math.min(st.size,(st.blocks || 0)*512)-f.oldSize);
@@ -208,17 +212,22 @@ async function space(g,plan,recover,writing=false) {
     }
   }
   const cached = writing ? totals.cache : module.exports.cacheSize(g,jobs);
-  const needed = writing ? totals.grow + (totals.spill || 0) + (totals.margin ?? 2*GiB) - allocated : totals.reserve - cached - allocated;
-  return {allocated,cached,needed};
+  // Each live cycle block has a second durable copy. Completed writes hold
+  // their copies until the next 64 MiB flush (plus one maximum-sized block).
+  const journalBytes=g.durable ? jobs.reduce((max,j)=>Math.max(max,
+    Math.min(j.counts.patch||0,(j.peak||0)+80*1024**2)),0) : 0;
+  const needed = journalBytes+(writing ? totals.grow + (totals.spill || 0) + (totals.margin ?? 2*GiB) - allocated : totals.reserve - cached - allocated);
+  return {allocated,cached,needed,journalBytes};
 }
 const {checkRemote}=require('./manifest-check');
-function validateSource(g, jobs, recover) {
+function validateSource(g, jobs, recover, rebuilding = false) {
   const names = new Set();
   for (const j of jobs)
     for (const f of j.plan.files) {
       const name = confined(g.root, f.filename);
       check(!names.has(name.toLowerCase()), '内容库文件冲突');
       names.add(name.toLowerCase());
+      if(rebuilding && recover && j.missing?.includes(f) && !fs.existsSync(name))continue;
       const st = installPath(name);
       check(
         st.size === f.oldSize || (recover && st.size === f.size),
@@ -435,11 +444,13 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       const h = await get(f.filename);
       if ((await h.stat()).size < f.size) await writer.truncate(f.filename, f.size);
     }
+    const journal=g.durable ? require('./recovery').journal(g,j) : null;
     let dirty = 0, last = Date.now();
     async function checkpoint(bytes) {
       dirty += bytes;
       if (dirty >= 64 * 1024 ** 2) {
         await writer.sync();
+        journal?.synced();
         dirty = 0;
       }
       if (Date.now() - last > 5000) {
@@ -453,14 +464,18 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       if (s.stash) {
         const b = await readAt(await get(o.src.file), o.src.offset, o.len);
         if (b.length === o.len && sha(b) === o.sha) {
+          journal?.protect(o,b);
           stash.put(s,b);
           await checkpoint(0);
         }
         continue;
       }
       const h = await get(o.file);
+      const overlap=o.src && o.src.file.toLowerCase()===o.file.toLowerCase() &&
+        Math.abs(o.src.offset-o.offset)<o.len;
       if (recover && sha(await readAt(h, o.offset, o.len)) === o.sha) {
         stash.drop(o);
+        journal?.retire(o,s.fromStash||overlap);
         await checkpoint(0);
         step(o.len, j.d, o.file);
         continue;
@@ -475,11 +490,13 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       // cached() and disk.take() already verified their data. In-memory
       // cycle buffers are private and were verified when stashed.
       if (!b) {
-        b = await fetch(j.d, o.sha);
+        b = ((s.fromStash||overlap) && journal?.read(o)) || cached(g,j,o) || await fetch(j.d,o.sha);
         check(b.length === o.len && sha(b) === o.sha, '修复数据校验失败');
       }
       await checkpoint(0);
+      if(overlap&&!s.fromStash)journal?.protect(o,b);
       await writer.write(o.file, o.offset, b);
+      journal?.retire(o,s.fromStash||overlap);
       await checkpoint(b.length);
       step(o.len, j.d, o.file);
     }
@@ -489,7 +506,7 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       for (const o of f.ops) if (o.type === 'keep') {
         await checkpoint(0);
         if (sha(await readAt(h, o.offset, o.len)) === o.sha) continue;
-        const b = await fetch(j.d, o.sha);
+        const b = cached(g,j,o) || await fetch(j.d, o.sha);
         check(b.length === o.len && sha(b) === o.sha, '修复数据校验失败');
         await writer.write(f.filename, o.offset, b);
         await checkpoint(b.length);
@@ -499,6 +516,7 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       if ((await (await get(f.filename)).stat()).size !== f.size) await writer.truncate(f.filename, f.size);
     }
     await writer.sync();
+    journal?.synced();
     writer.check();
   } finally {
     try { await Promise.all([...handles.values()].map(h => h.close())); }
@@ -641,7 +659,7 @@ function cleanup(g, jobs) {
   check(!failed,'安装已完成，部分临时缓存保留在游戏库。','ARK-5001');
 }
 module.exports = {
-  space, identityOf, finishCleanup, validatePlan, checkRecovery,
+  storeChunk, cacheFile, space, identityOf, finishCleanup, validatePlan, checkRecovery,
   preserveMarkers,
   digest,
   cached,

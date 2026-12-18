@@ -30,7 +30,7 @@ const systemCodes = [
   'ENETUNREACH',
 ];
 function codeOf(e) {
-  if (/^ARK-(?:100[1-5]|110[1-9]|200[1-6]|300[1-6]|310[1-5]|320[1-7]|400[12]|5001)$/.test(e?.code)) return e.code;
+  if (/^ARK-(?:100[1-5]|110[1-9]|200[1-6]|300[1-6]|310[1-5]|320[1-7]|330[1-8]|400[12]|5001)$/.test(e?.code)) return e.code;
   const text = String(e?.message || '');
   const http =
     e?.statusCode ??

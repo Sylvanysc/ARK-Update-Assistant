@@ -37,6 +37,7 @@ function fixture(t) {
   mock(net,'downloader',()=>async(d,hash)=>Buffer.from(Object.values(data).find(v=>L.sha(v)===hash)));
   const c=create(require('../src/profile').profile(dir),'zh-CN');
   const s=c.state;
+  s.mode='online'; // Exercise the independent transport explicitly.
   c.action('notice-once');
   async function run(key) {
     c.action(key);
@@ -184,13 +185,32 @@ test('legitimate ACF field ordering is preserved and a matching unrelated sectio
   assert(saved.includes(extra));assert.equal(L.parse(saved).depots[0].old,target);
   assert.equal(read(base),'BBB');
 });
-function paused1558(t) {
+function paused1558(t, state='"StateFlags" "1558" "TargetBuildID" "25338022"') {
   const setup=fixture(t),{g}=setup;
-  g.text=g.text.replace('"StateFlags" "4"','"StateFlags" "1558" "TargetBuildID" "25338022"');
+  g.text=g.text.replace('"StateFlags" "4"',state);
   Object.assign(g,L.parse(g.text));
   fs.writeFileSync(g.file,g.text);
   return setup;
 }
+test('1556 with explicit empty transfer counters still requires Steam exit and confirmation',async t=>{
+  const {g,s,run,read}=paused1558(t,'"StateFlags" "1556" "BytesDownloaded" "0" "BytesStaged" "0"');
+  L.client.mock.mockImplementation(()=>({steam:true,game:false}));
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');assert.match(s.message,/退出 Steam/);
+  L.client.mock.mockImplementation(()=>({steam:false,game:false}));
+  await run('scan');assert.equal(s.phase,'online',s.message);
+  await run('start');assert.equal(s.phase,'review',s.message);
+  assert.equal(read(base),'AAA');assert.equal(fs.readFileSync(g.file,'utf8'),g.text);
+  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(read(base),'BBB');assert.equal(L.parse(fs.readFileSync(g.file,'utf8')).flags,4);
+});
+test('1556 with missing or nonzero counters cannot start an update',async t=>{
+  const {g,s,run}=paused1558(t,'"StateFlags" "1556"');
+  for(const fields of ['', '"BytesStaged" "0"', '"BytesDownloaded" "1" "BytesStaged" "0"',
+                       '"BytesDownloaded" "0" "BytesStaged" "8"']){
+    Object.assign(g,L.parse(g.text.replace('"StateFlags"',fields+' "StateFlags"')));
+    await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');
+  }
+});
 test('1558 waits for Steam exit and checks official manifests before a confirmed patch',async t=>{
   const {g,s,run,read}=paused1558(t);
   L.client.mock.mockImplementation(()=>({steam:true,game:false}));
@@ -237,7 +257,8 @@ test('two-depot online controller reserves one anonymous scratch file before wri
   });
   await run('scan');await run('start');
   assert.equal(s.phase,'review',s.message);
-  assert.equal(s.totals.needed,256*2**20+4096);
+  assert.equal(s.totals.journalBytes,2);
+  assert.equal(s.totals.needed,256*2**20+4096+2);
   assert.equal(s.totals.spill,4096);
   assert.equal(scratchFiles,0);
   await run('confirm-skip');

@@ -64,6 +64,7 @@
         <div class="prepRow">
           <button id="prepToggle" aria-expanded="false" aria-controls="checks">更新准备</button>
           <div class="prepTools">
+            <button id="switchClient" hidden></button>
             <button id="changeMode" hidden></button>
             <button id="probe">网络检测</button>
             <button id="inspectManifest" hidden>清单对照</button>
@@ -193,6 +194,7 @@
           助手将授权、偏好和补丁缓存保存在本机。助手不上传存档或活动记录。同步软件可能上传备份。请勿分享二维码、验证码、控制台链接或授权文件。
         </p>
         <p>助手只从 GitHub 读取公开的安装包下载量，不上报更新结果，也不发送设备标识。GitHub 可能看到请求的来源 IP。</p>
+        <p>默认使用已登录的 Steam 客户端下载，下载后会请求 Steam 正常退出。独立下载才需要单独登录助手。</p>
         <h3>02　记住登录</h3>
         <p>
           账号密码登录仅在本机助手控制台输入。助手会通过 Steam

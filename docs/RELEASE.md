@@ -1,31 +1,24 @@
-## ARK 更新助手 v0.7.5 · Windows x64
+## ARK 更新助手 v0.8.0 · Windows x64
 
-**建议下载中途突然降速、频繁切换 CDN 的玩家升级。** 等当前更新任务结束，解压 [v0.7.5 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.7.5/ARK-Update-Assistant-v0.7.5-win-x64.zip) 到新文件夹，启动后确认左上角显示 v0.7.5。
+**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.0/ARK-Update-Assistant-v0.8.0-win-x64.zip)** · [中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.0/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.0/README.en.md)
 
-- **修复下载中途降速**　此前每个数据块都可能重复请求同一内容库的解密密钥。现在同一次登录中，同一应用和内容库的并发请求共享一次查询。后续数据块和其他 CDN 节点可复用成功结果。
-- **会话隔离**　密钥仅缓存在本次会话的内存中。不同内容库、应用和登录会话分别获取。断开连接或退出时清理缓存，不向磁盘写入密钥。
-- **错误处理**　遇到临时网络错误，同一批请求只共同重试一次。失败后不会缓存错误，也不会因为密钥请求失败反复切换下载节点。
+- **默认由 Steam 客户端下载。** 保持 Steam 登录，退出 ARK，暂停 Steam 里的 ARK 更新。助手用本机公开版本缓存和新旧清单规划更新，无需在助手里再次扫码。若 Steam 已暂存游戏文件，请让它完成此次更新。
+- **独立下载仍可用。** 缓存过期、缺少清单或客户端取不到数据块时，选择「备用 · 独立下载」，退出 Steam 并在助手中登录。助手的代理和并发设置只控制独立下载。
+- **本体与已安装 DLC。** 处理所选安装记录中的全部内容库。下载权限由 Steam 决定。缺少必需内容时停止更新。
+- **中断恢复。** 重新检测时会核验缓存和已写入的数据，并尝试恢复搬移时保留的副本。写入中断后请保持 Steam 和游戏关闭，不要删除缓存。若恢复计划与清单不匹配，请用 Steam 验证游戏。
+- **界面修复。** 改进安全声明滚动到底后的按钮解锁，游戏目录和备份目录选择窗口会主动前置。
 
-如遇 **ARK-3105**，请检查网络和 Steam 账号对本体及 DLC 的访问权限，稍后重新检测。请勿分享密钥、二维码或授权文件。
+请先完成旧版任务，再将 ZIP 解压到新文件夹。**请先备份存档，并保存其他游戏的进度。** 确认更新并校验下载后，助手会请求 Steam 正常退出，再复核安装记录并原地写入。没有完整回滚副本，写入期间请勿强制退出或启动 Steam。
 
-**请先备份存档。** 原地更新没有完整回滚副本。写入期间请勿关闭程序或启动 Steam。若旧版正在更新，请先完成原任务。程序使用临时自签名，Windows 可能提示未知发布者。请勿导入测试证书或关闭系统防护。[中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.7.5/README.md) · 咨询与反馈 QQ 群 1137902602
+本机已通过自动化测试、模拟补丁及真实客户端小批量下载验证，尚未在完整线上补丁上验证全流程。使用临时自签名，Windows 可能显示未知发布者。请核对 SHA256SUMS.txt，勿安装测试证书或关闭系统防护。咨询与反馈 QQ 群 1137902602。
 
 ## English
 
-If your downloads slow down mid-update or repeatedly switch servers, try v0.7.5. Finish any active task before extracting the ZIP to a new folder. Confirm the header shows v0.7.5.
+- **Steam client downloads by default.** Stay signed in to Steam, exit ARK and pause any ARK download. The assistant uses cached public build information and manifests without a second sign-in. Let Steam finish if it has already staged files.
+- **Independent downloads remain available.** If manifests are missing or stale, or the client cannot supply valid chunks, select **Fallback · Independent download**, exit Steam and sign in to the assistant. Proxy and concurrency controls apply to independent downloads.
+- **Installed DLC and recovery.** The plan covers all installed depots in the selected installation. Steam controls access. Missing required content stops the update. After interrupted writes, keep Steam and ARK closed and rescan. The assistant checks cached blocks, saved move buffers and existing data. Use Steam verification if manifests no longer match.
+- **Interface fixes.** Improved notice button unlocking and foreground handling for both folder pickers.
 
-- **Mid-download slowdowns** · Earlier builds could request the same depot decryption key for every chunk. Concurrent downloads for the same app and depot now share one request. Once it succeeds, subsequent chunks can reuse the result across CDN servers.
-- **Session isolation** · The cache is kept in memory and cleared on disconnect or sign-out. Apps, depots and sign-in sessions use separate entries. The assistant does not save depot keys to disk.
-- **Error handling** · Workers share one retry on a transient network error. Failures are not cached. A depot key failure no longer causes repeated CDN switches.
+Finish pending work before extracting to a new folder. **Back up saves and save progress in other games.** After download verification, the assistant asks Steam to exit before patching in place. There is no full rollback copy.
 
-**ARK-3105** · Check your connection and game or DLC access, then scan again later. Never share keys or login details.
-
-Back up saves before patching. In-place writes have no full rollback. Keep Steam and ARK closed until completion. The executable is temporarily self-signed. Do not import certificates or disable protection. [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.7.5/README.en.md)
-
-### 验证范围 / Verification
-
-本地模拟同一内容库、15 路并发，重复处理 4,000 个 1 MiB 数据块。密钥请求从 4,000 次降至 1 次，全部通过解密、解压和哈希校验。147 项自动化测试及中英文界面测试通过。未在真实 Steam 账号和玩家网络上完成整包更新，实际网速取决于线路和机器性能。
-
-In a local simulation with 15 workers processing 4,000 repeated 1 MiB chunks from one depot, key requests fell from 4,000 to 1. Every chunk passed decryption, decompression and hash verification. All 147 automated tests and the bilingual UI checks passed. Live Steam throughput remains unverified.
-
-ZIP 校验值见 `SHA256SUMS.txt`。构建记录见 `provenance.json`。 / See `SHA256SUMS.txt` for the ZIP checksum and `provenance.json` for the unsigned build record.
+Automated tests, simulated patches and a small live Steam client download passed. A full live update remains untested. This community build uses a temporary self-signed certificate. Check SHA256SUMS.txt. Do not install the certificate or disable Windows protections.

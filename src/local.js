@@ -82,6 +82,7 @@ function parse(text) {
     depots,
     branch,
     flags,
+    emptyTransfer: get('BytesDownloaded') === '0' && get('BytesStaged') === '0',
     size: Number(get('SizeOnDisk')),
     stage: Number(get('BytesToStage') || 0),
     network: Number(get('BytesToDownload') || 0),
@@ -129,13 +130,24 @@ function locate({steam: override, selected, report = {}} = {}) {
     const root = path.join(apps,'common',meta.dir);
     if (manual && manual.toLowerCase() !== root.toLowerCase()) return;
     const exe = path.join(root,'ShooterGame','Binaries','Win64','ArkAscended.exe');
-    if (!fs.existsSync(exe)) return;
+    const parent=path.join(apps,'.ark-update-assistant',String(APP));
+    let interrupted=false;
+    if(fs.existsSync(parent)){
+      plain(parent,true);
+      for(const pair of fs.readdirSync(parent)){
+        if(!/^\d+-\d+$/.test(pair)||pair.split('-')[0]!==meta.build)continue;
+        const marker=path.join(parent,pair,'started.json');
+        if(fs.existsSync(marker)){plain(marker);interrupted=true;}
+      }
+    }
+    const missingExe=!fs.existsSync(exe);
+    if(missingExe&&!interrupted)return;
     installPath(root,true);
-    installPath(exe);
+    if(!missingExe)installPath(exe);
     const stat = fs.statfsSync(root);
     const work = path.join(apps, '.ark-update-assistant', APP + '', meta.build + '-' + meta.target);
     return {
-      ...meta,
+      ...meta, interrupted, missingExe,
       steam,
       apps,
       file,
@@ -229,6 +241,7 @@ module.exports = {
   sha,
   client,
   running,
+  canShutdown: () => Number(reg("", "RunningAppID"))===0,
   openSteam,
   system,
 };

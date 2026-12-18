@@ -718,6 +718,13 @@ dialog label input {
   padding: 24px 26px;
   max-height: 96dvh;
 }
+#notice[open] {
+  display: flex;
+  flex-direction: column;
+}
+#notice > :not(#reading) {
+  flex-shrink: 0;
+}
 #noticeTitle {
   display: flex;
   align-items: center;
@@ -729,8 +736,9 @@ dialog label input {
   font-weight: 600;
 }
 #reading {
+  min-height: 64px;
   max-height: min(355px, 46vh);
-  overflow-y: scroll;
+  overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-color: #779c93 #eaf0ee;
   border: 1px solid #dce7e3;

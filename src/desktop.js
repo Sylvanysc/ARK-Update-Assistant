@@ -1,0 +1,217 @@
+'use strict';
+// No login material passes through this transport. Steam resolves its own
+// session and CDN. All commands are fixed, with numeric IDs and manifest SHA-1s.
+const fs=require('node:fs'), path=require('node:path');
+const run=require('node:util').promisify(require('node:child_process').execFile);
+const {setTimeout:delay}=require('node:timers/promises');
+const L=require('./local'), E=require('./engine'), P=require('./plan');
+const {publicPlan}=require('./manifest-check');
+const {openProducts}=require('./steam-catalog');
+const {check}=L;
+function problem(code) {
+  const messages={
+    3301:'Steam 版本缓存或内容清单不完整。请让 Steam 同步后重新检测，或切换独立下载。',
+    3302:'请登录 Steam 桌面客户端并退出游戏，再重新检测。也可切换独立下载。',
+    3303:'Steam 已开始暂存或安装记录已变化。请检查下载页并重新检测。',
+    3304:'Steam 未返回可验证的数据块。缓存已保留，请检查下载页或切换独立下载。',
+    3305:'请先保存其他游戏并从托盘退出 Steam，然后重新检测。已下载的数据会保留。',
+    3306:'未能确认本机 Steam 客户端，请使用独立下载。',
+    3307:'写入已暂停。请保持 Steam 关闭并切换独立下载，重新检测以补齐修复块。',
+    3308:'恢复记录与当前清单不匹配。已保留缓存，请使用 Steam 验证安装。',
+  };
+  return Object.assign(Error(messages[code]),{code:'ARK-'+code});
+}
+function targets(g) {
+  let db;
+  try {
+    db=openProducts(g.steam);
+    const apps=Object.create(null);
+    for(const id of new Set([L.APP,...g.depots.map(d=>d.owner)]))
+      apps[id]={appinfo:db.get(id)};
+    // InstalledDepots is the entire scope, regardless of map name or account.
+    return publicPlan(g,apps);
+  } catch { throw problem(3301); }
+  finally { db?.close(); }
+}
+function load(g,id,gid){
+  try {
+    const file=path.join(g.steam,'depotcache',id+'_'+gid+'.manifest');
+    L.plain(file);
+    const m=P.loadManifest(file);
+    if(+m.depot_id!==id || String(m.gid_manifest)!==gid || m.filenames_encrypted)throw problem(3301);
+    return m;
+  } catch {throw problem(3301);}
+}
+function stable(g){
+  L.plain(g.file);
+  if(fs.readFileSync(g.file,'utf8')!==g.text)throw problem(3303);
+  const stage=path.join(g.apps,'downloading',String(L.APP));
+  if(fs.existsSync(stage)){
+    L.plain(stage,true);
+    if(fs.readdirSync(stage).length)throw problem(3303);
+  }
+}
+function snapshot(g,plan){
+  stable(g);
+  const {build,changed}=module.exports.targets(g);
+  if(build!==g.target || changed.length!==plan.jobs.length ||
+    !plan.jobs.every(j=>changed.some(d=>d.id===j.d.id&&d.target===j.d.target)))throw problem(3303);
+}
+function discover(g){
+  const {build,changed}=module.exports.targets(g);
+  if(BigInt(build)<BigInt(g.build) || (g.pending && g.target!==g.build && g.target!==build))throw problem(3301);
+  const next={...g,target:build,work:path.join(path.dirname(g.work),g.build+'-'+build)};
+  E.checkRecovery(next);
+  if(build===g.build && !changed.length && !g.pending && g.flags===4 && !g.interrupted)return {current:true};
+  if(!changed.length || build===g.build)throw problem(3301);
+  if(!g.emptyTransfer)throw problem(3303);
+  stable(g);
+  const jobs=changed.map(d=>{
+    const prev=load(g,d.id,d.old), dest=load(g,d.id,d.target);
+    if(prev.files.reduce((n,f)=>n+((f.flags&64)?0:f.size),0)!==d.size ||
+       !dest.files.some(f=>!(f.flags&64)&&f.size>0))throw problem(3301);
+    const marker='depot_'+d.id+'_'+d.old+'_'+d.target+'.delta';
+    if(fs.existsSync(path.join(g.apps,'downloading',marker)))d.marker=marker;
+    return E.makeJob(d,prev,dest);
+  });
+  const witnesses=[];
+  if(jobs.some(j=>j.layout.length)){
+    for(const d of g.depots)if(!jobs.some(j=>j.d.id===d.id)){
+      const m=load(g,d.id,d.old);
+      witnesses.push({d:{...d,target:d.old},targetHash:P.fingerprint(m),
+        ownership:m.files.filter(f=>!(f.flags&64)).map(f=>f.filename.toLowerCase())});
+    }
+  }
+  E.validatePlan(next,jobs,witnesses);
+  const totals=E.summarize(jobs);
+  if(!totals.verify&&!jobs.some(j=>j.layout.length))throw problem(3301);
+  for(const {d} of jobs)if(d.marker&&!fs.existsSync(path.join(next.work,'steam-backup',d.marker)))
+    totals.reserve+=L.plain(path.join(g.apps,'downloading',d.marker)).size;
+  return {g:next,plan:{jobs,witnesses,totals}};
+}
+const clientExe=g=>path.join(g.steam,'steam.exe');
+async function authenticateBinary(g){
+  const exe=clientExe(g);
+  L.plain(exe);
+  try{
+    await run(L.system('WindowsPowerShell\\v1.0\\powershell'),['-NoProfile','-NonInteractive','-Command',[
+      "$ErrorActionPreference='Stop'",
+      '$env:PSModulePath=$PSHOME+"\\Modules"',
+      '$s=Get-AuthenticodeSignature -LiteralPath $env:ARK_CLIENT',
+      'if($s.Status -ne "Valid" -or $s.SignerCertificate.GetNameInfo("SimpleName",$false) -notmatch "^Valve (Corp\\.?|Corporation)$"){exit 1}',
+      '$p=@(Get-Process -Name steam)',
+      'if($p.Count -ne 1 -or $p[0].Path -ne $env:ARK_CLIENT){exit 1}',
+    ].join('\n')],{windowsHide:true,timeout:20000,env:{...process.env,ARK_CLIENT:exe}});
+  }catch{throw problem(3306);}
+}
+async function invoke(g,args){
+  try{ await run(clientExe(g),args,{cwd:g.steam,windowsHide:true,timeout:25000,maxBuffer:65536}); }
+  catch {throw problem(3304);}
+}
+function command(g,d,batch){
+  check(Number.isSafeInteger(d.id)&&d.id>0&&g.depots.some(x=>x.id===d.id)&&
+    batch.length>0&&batch.length<=9,'Invalid depot');
+  const args=['-ifrunning','-silent','-url','steam://'];
+  for(const op of batch){
+    check(/^[0-9a-f]{40}$/.test(op.sha),'Invalid chunk');
+    args.push('+download_chunk',String(L.APP),String(d.id),op.sha);
+  }
+  return args;
+}
+async function shutdown(g, gate){
+  if(!L.running().steam)return;
+  if(L.running().game||!L.canShutdown())throw problem(3305);
+  await authenticateBinary(g);
+  await gate();
+  stable(g);
+  if(!L.canShutdown())throw problem(3305);
+  await invoke(g,['-shutdown']);
+  for(let i=0;i<55;i++){
+    await delay(1000);await gate();
+    if(!L.running().steam){await delay(1250);return;}
+  }
+  throw problem(3305);
+}
+// Keep a bounded set of in-flight files. Only remove newly-created, verified
+// results after their private cache copies are durable. Never clear content/.
+async function download(g,jobs,step,gate,show,options={}){
+  const {send=invoke,authenticate=authenticateBinary,now=Date.now,sleep=delay}=options;
+  const dir=path.join(g.steam,'steamapps','content');
+  L.plain(path.dirname(dir),true);
+  if(fs.existsSync(dir))L.plain(dir,true);
+  let started=false,checked=0;
+  for(const j of jobs){
+    L.folder(path.join(g.work,String(j.d.id)));
+    const pending=[],active=new Map();
+    for(const op of j.downloads.values()){
+      if(++checked%64===0){await delay(0);await gate();}
+      if(E.cached(g,j,op)){step(op.compressed,j.d,op.file,0);continue;}
+      check(/^[0-9a-f]{40}$/.test(op.sha)&&Number.isSafeInteger(j.d.id),'Invalid chunk');
+      const file=path.join(dir,L.APP+'_'+j.d.id+'_'+op.sha+'.chunk');
+      pending.push({op,file,existing:fs.existsSync(file),attempts:0});
+    }
+    async function collect(row){
+      const {file,op}=row;
+      if(!fs.existsSync(file))return false;
+      L.plain(dir,true);
+      let data,st;
+      try{
+        st=L.plain(file);
+        if(st.size!==op.len)return false;
+        data=fs.readFileSync(file);
+      }catch(e){if(['EBUSY','EACCES','EPERM','ENOENT'].includes(e.code))return false;throw e;}
+      if(data.length!==op.len || L.sha(data)!==op.sha)return false;
+      await E.storeChunk(E.cacheFile(g,j,op),data);
+      if(!row.existing && row.attempts){
+        try{
+          const current=L.plain(file);
+          if(current.ino===st.ino&&current.mtimeMs===st.mtimeMs&&current.size===st.size)
+            fs.unlinkSync(file);
+        }catch{/* A retained Steam copy is harmless. */}
+      }
+      step(op.compressed,j.d,op.file,row.attempts?op.compressed:0);
+      return true;
+    }
+    // A client can accept the command and still return no file. Probe each
+    // depot first and retry stalled rows before dispatching more work.
+    let cursor=0,probed=false;
+    const retry=[];
+    while(cursor<pending.length||active.size||retry.length){
+      await gate();
+      for(const row of active.values()){
+        if(await collect(row)){active.delete(row.file);probed=true;}
+        else if(now()-row.sent>45000){
+          if(row.attempts>=3)throw problem(3304);
+          active.delete(row.file); retry.push(row);
+        }
+      }
+      if((retry.length||cursor<pending.length)&&active.size<=(probed?7:0)){
+        const batch=[];
+        while((retry.length||cursor<pending.length)&&batch.length<(probed?9:1)){
+          const row=retry.pop()||pending[cursor++];
+          if(cursor%64===0)await gate();
+          if(await collect(row))continue;
+          if(row.existing)throw problem(3304);
+          batch.push(row);
+        }
+        if(!batch.length)continue;
+        if(!started){
+          const client=L.client();
+          if(!client.active||client.game)throw problem(3302);
+          await authenticate(g);started=true;
+        }
+        await gate();stable(g);
+        const disk=fs.statfsSync(path.dirname(dir));
+        check(disk.bavail*disk.bsize>512*1024**2,'Steam 缓存盘空间不足。','ARK-2001');
+        for(const row of batch){row.sent=now();row.attempts++;active.set(row.file,row);}
+        show(active.size);
+        await send(g,command(g,j.d,batch.map(row=>row.op)));
+      }else if(active.size)await sleep(150);
+    }
+    for(const op of j.downloads.values()){
+      if(++checked%64===0){await delay(0);await gate();}
+      if(!E.cached(g,j,op))throw problem(3304);
+    }
+  }
+}
+module.exports={problem,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};

@@ -38,6 +38,7 @@ async function test() {
       await new Promise((resolve) => setTimeout(resolve, 200));
       data = await (await fetch(origin + '/status', { headers })).json();
     } while (data.phase === 'scan');
+    assert.equal(data.mode,'client');
     console.log('Standalone scan', data.phase, 'depots', data.install?.depots.length);
     assert(['online', 'current', 'ready', 'missing', 'blocked'].includes(data.phase));
     if (data.install) {

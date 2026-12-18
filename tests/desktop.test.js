@@ -1,0 +1,217 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const L=require('../src/local'),E=require('../src/engine'),D=require('../src/desktop');
+const {create}=require('../src/controller'),{profile}=require('../src/profile');
+const native=L.locate,downloader=D.download;
+const main='ShooterGame\\Binaries\\Win64\\ArkAscended.exe';
+function fixture(t,all=false){
+  const parent=fs.realpathSync(os.tmpdir()),steam=fs.mkdtempSync(path.join(parent,'ark-desktop-'));
+  t.after(()=>{assert.equal(path.dirname(fs.realpathSync(steam)),parent);fs.rmSync(steam,{recursive:true,force:true});});
+  const apps=path.join(steam,'steamapps'),root=path.join(apps,'common','ARK'),file=path.join(apps,'appmanifest_2399830.acf');
+  const content=path.join(apps,'content'),store=path.join(steam,'depotcache'),work=path.join(apps,'.ark-update-assistant','2399830','10-11');
+  for(const dir of [content,store,path.dirname(path.join(root,main))])fs.mkdirSync(dir,{recursive:true});
+  const data=new Map(),old=['AAA','BBB','CCC'],fresh=['XYZ','JKL',all?'RST':'CCC'];
+  const ids=[2399831,2849450,9999999],names=[main,'dlc.bin','unknown.bin'];
+  let records='';
+  for(const [i,id] of ids.entries()){
+    records+='"'+id+'" { "manifest" "'+(100+i)+'" "size" "3" "dlcappid" "'+(i?id:2399830)+'" }\n';
+    fs.writeFileSync(path.join(root,names[i]),old[i]);
+    for(const [n,value] of [[100+i,old[i]],[200+i,fresh[i]]]){
+      const sha=L.sha(value);data.set(sha,value);
+      const manifest={depot_id:id,gid_manifest:String(n),files:[{filename:names[i],size:3,sha_content:sha,
+        chunks:[{offset:0,sha,cb_original:3,cb_compressed:3}]}]};
+      fs.writeFileSync(path.join(store,id+'_'+n+'.manifest'),JSON.stringify(manifest));
+    }
+  }
+  const text='"AppState" { "appid" "2399830" "installdir" "ARK" "buildid" "10" "TargetBuildID" "11" "StateFlags" "518" "SizeOnDisk" "9" "BytesDownloaded" "0" "BytesStaged" "0" "InstalledDepots" {\n'+records+'} }';
+  fs.writeFileSync(file,text);
+  t.mock.method(require('steam-user/components/content_manifest.js'),'parse',b=>JSON.parse(b));
+  const runtime={steam:true,game:false,active:true};
+  const get=()=>native({steam,report:{}});
+  t.mock.method(L,'locate',get);
+  t.mock.method(L,'client',()=>({...runtime}));
+  t.mock.method(L,'running',()=>({...runtime}));
+  t.mock.method(D,'targets',g=>({build:'11',changed:g.depots.slice(0,all?3:2).map((d,i)=>({...d,target:String(200+i)}))}));
+  t.mock.method(require('../src/connection'),'signIn',()=>assert.fail('Unexpected independent login'));
+  const sent=[];
+  const send=async(g,args)=>{
+    assert(runtime.steam);
+    assert.deepEqual(args.slice(0,4),['-ifrunning','-silent','-url','steam://']);
+    for(let k=4;k<args.length;k+=4){
+      const [cmd,app,id,hash]=args.slice(k,k+4);
+      assert.equal(app,'2399830');assert.equal(cmd,'+download_chunk');
+      sent.push(+id);
+      fs.writeFileSync(path.join(content,app+'_'+id+'_'+hash+'.chunk'),data.get(hash));
+    }
+  };
+  t.mock.method(D,'download',(...args)=>downloader(...args,{send,authenticate:async()=>{},sleep:async()=>{}}));
+  t.mock.method(D,'shutdown',async()=>{runtime.steam=runtime.active=false;});
+  const c=create(profile(steam),'zh-CN'),s=c.state;
+  c.action('notice-once');
+  async function run(key){
+    c.action(key);
+    for(let i=0;i<1000;i++){
+      if(!s.busy||key==='start'&&s.phase==='review')return;
+      await new Promise(r=>setTimeout(r,10));
+    }
+    assert.fail('stalled '+s.message);
+  }
+  t.after(async()=>{if(s.phase==='review')await run('cancel');});
+  return {runtime,root,content,store,work,file,text,s,get,run,sent};
+}
+test('desktop default: consent, no auxiliary sign-in, updated and unchanged DLC, shutdown and commit',async t=>{
+  const {s,run,sent,root,file,content,text,work}=fixture(t);
+  await run('scan');assert.equal(s.mode,'client');assert.equal(s.phase,'ready',s.message);
+  assert.equal(s.install.depots.length,3);
+  await run('start');assert.equal(s.phase,'review',s.message);
+  assert.equal(sent.length,0);assert.equal(s.authorized,false);
+  await run('cancel');assert.equal(fs.readFileSync(file,'utf8'),text);assert.equal(sent.length,0);
+  await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.deepEqual(sent,[2399831,2849450]);assert.deepEqual(fs.readdirSync(content),[]);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
+  assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+  assert.equal(fs.readFileSync(path.join(root,'unknown.bin'),'utf8'),'CCC');
+  assert.deepEqual(L.parse(fs.readFileSync(file,'utf8')).depots.map(d=>d.old),['200','201','102']);
+  assert(!fs.existsSync(path.join(work,'started.json')));
+});
+test('desktop failure cannot skip an installed DLC, and fallback is explicit',async t=>{
+  const {s,run,store,file,text,sent}=fixture(t);
+  fs.unlinkSync(path.join(store,'2849450_201.manifest'));
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-3301');
+  await run('scan-online');assert.equal(s.mode,'online');assert.equal(s.phase,'online');
+  await run('scan-client');assert.equal(s.mode,'client');
+  assert.equal(fs.readFileSync(file,'utf8'),text);assert.equal(sent.length,0);
+});
+test('Steam change after consent preparation stops before dispatch',async t=>{
+  const {s,run,file,text,sent}=fixture(t);
+  await run('scan');await run('start');
+  fs.writeFileSync(file,text.replace('"BytesStaged" "0"','"BytesStaged" "1"'));
+  await run('confirm-skip');assert.equal(s.diagnostic.code,'ARK-3303');assert.deepEqual(sent,[]);
+});
+test('refusing normal shutdown leaves original files intact and verified chunks reusable',async t=>{
+  const {s,run,root,file,text,sent,runtime}=fixture(t);
+  D.shutdown.mock.mockImplementationOnce(async()=>{throw D.problem(3305);});
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.diagnostic.code,'ARK-3305');assert.equal(fs.readFileSync(file,'utf8'),text);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
+  runtime.steam=runtime.active=false;
+  await run('scan');await run('start');
+  if(s.phase==='review')await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);assert.equal(sent.length,2);
+});
+test('interrupted write with missing executable: rebuild verified cache without Steam',async t=>{
+  const {s,run,root,file,sent,runtime}=fixture(t);
+  t.mock.method(E,'writeJob',E.writeJob);
+  E.writeJob.mock.mockImplementationOnce(async()=>{throw Error('power loss');});
+  await run('scan');await run('start');await run('confirm-skip');assert.equal(s.phase,'error');
+  fs.unlinkSync(path.join(root,main));assert(!runtime.steam);
+  await run('scan');assert.equal(s.phase,'ready',s.message);assert(s.recovery);
+  await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
+  assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');assert.equal(sent.length,2);
+});
+test('stale recovery cannot restore a missing executable from unrelated data',async t=>{
+  const {s,run,root,work}=fixture(t);
+  fs.mkdirSync(work,{recursive:true});fs.writeFileSync(path.join(work,'started.json'),'[]');
+  fs.unlinkSync(path.join(root,main));await run('scan');assert.equal(s.diagnostic.code,'ARK-3308');
+  assert(!fs.existsSync(path.join(root,main)));
+});
+test('invalid result retries are bounded, and pre-existing corrupt data is left alone',async t=>{
+  const {get,content}=fixture(t);const {g,plan}=D.discover(get());let now=0,sends=0;
+  const options={authenticate:async()=>{},sleep:async()=>{now+=50000;},now:()=>now,send:async()=>{sends++;}};
+  const run=()=>downloader(g,plan.jobs,()=>{},async()=>{},()=>{},options);
+  await assert.rejects(run,{code:'ARK-3304'});assert.equal(sends,3);
+  const old=path.join(content,'2399830_2399831_'+L.sha('XYZ')+'.chunk');
+  fs.writeFileSync(old,'BAD');await assert.rejects(run,{code:'ARK-3304'});
+  assert.equal(fs.readFileSync(old,'utf8'),'BAD');assert.equal(sends,3);
+});
+
+
+test('the client updates an unknown installed DLC with no extra account query',async t=>{
+  const {s,run,root,sent}=fixture(t,true);
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+  assert.deepEqual(sent,[2399831,2849450,9999999]);
+  assert.equal(fs.readFileSync(path.join(root,'unknown.bin'),'utf8'),'RST');
+});
+test('Steam restarts mid-patch: no commit and retry uses durable chunks',async t=>{
+  const {s,run,runtime,file,text,work,sent}=fixture(t);
+  const write=E.writeJob;
+  t.mock.method(E,'writeJob',write);
+  E.writeJob.mock.mockImplementationOnce(async(...args)=>{await write(...args);runtime.steam=true;});
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'error');assert.equal(fs.readFileSync(file,'utf8'),text);
+  assert(fs.existsSync(path.join(work,'started.json')));
+  runtime.steam=false;
+  await run('scan');assert(s.recovery);await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);assert.equal(sent.length,2);
+});
+test('restart between cyclic moves uses the journal when the source has been overwritten',async t=>{
+  const {root,work}=fixture(t);
+  const name='cycle.bin',file=path.join(root,name);
+  fs.writeFileSync(file,'AABB');
+  const manifest=values=>({files:[{filename:name,sha_content:L.sha(values.join('')),size:4,
+    chunks:values.map((v,i)=>({offset:i*2,sha:L.sha(v),cb_original:2,cb_compressed:2}))}]});
+  const job=()=>E.makeJob({id:2399831,target:'200'},manifest(['AA','BB']),manifest(['BB','AA']));
+  const g={root,work,durable:true};
+  const fetch=async()=>assert.fail('Expected local recovery');
+  const writer={check(){},async sync(){},async write(_,offset,bytes){
+    const fd=fs.openSync(file,'r+');
+    try{fs.writeSync(fd,bytes,0,bytes.length,offset);}finally{fs.closeSync(fd);}
+  }};
+  await assert.rejects(E.writeJob(g,job(),fetch,()=>{throw Error('power loss');},false,writer),/power loss/);
+  assert.match(fs.readFileSync(file,'utf8'),/^(AAAA|BBBB)$/);
+  const blocks=()=>fs.readdirSync(path.join(work,'2399831','recovery')).filter(v=>v.endsWith('.block'));
+  assert.equal(blocks().length,1);
+  await E.writeJob(g,job(),fetch,()=>{},true,writer);
+  assert.equal(fs.readFileSync(file,'utf8'),'BBAA');
+  assert.equal(blocks().length,0);
+});
+test('Steam v42 sharded index rejects bad header, key table and record digest',t=>{
+  const {get}=fixture(t),{steam}=get();
+  const {openProducts}=require('../src/steam-catalog'),{crc32}=require('node:zlib');
+  const dir=path.join(steam,'appcache','appinfo'),shard=path.join(dir,'appinfo_00.vdf');
+  fs.mkdirSync(dir,{recursive:true});
+  const keys=Buffer.from('appinfo\0appid\0'),table=Buffer.alloc(80),head=Buffer.alloc(44);
+  const data=Buffer.from([0,0,0,0,0,2,1,0,0,0,0,0,0,0,8,8]);
+  data.writeUInt32LE(L.APP,10);
+  const record=Buffer.concat([Buffer.from(L.sha(data),'hex'),data]);
+  table.writeUInt32LE(L.APP,0);table.writeUInt32LE(record.length,8);
+  [0x0756442a,1,0,256,1,80,2,keys.length,record.length,crc32(keys,crc32(table))].forEach((v,i)=>head.writeUInt32LE(v,i*4));
+  head.writeUInt32LE(crc32(head.subarray(0,40)),40);
+  const bytes=Buffer.concat([head,table,keys,record]);
+  for(const pos of [-1,40,124,bytes.length-2]){
+    const b=Buffer.from(bytes);if(pos!==-1)b[pos]^=1;
+    fs.writeFileSync(shard,b);
+    const db=openProducts(steam);
+    try{assert.equal(db.get(L.APP)?.appid,pos===-1?L.APP:undefined);}finally{db.close();}
+  }
+});
+
+test('client probes one chunk, pipelines batches, cancels safely and resumes only missing blocks',async t=>{
+  const {get,content}=fixture(t),g=get(),data=new Map(),d=g.depots[0];
+  const downloads=new Map();
+  for(let i=0;i<37;i++){
+    const value=Buffer.alloc(256,i),sha=L.sha(value);
+    data.set(sha,value);downloads.set(sha,{sha,file:'payload',compressed:128,len:256});
+  }
+  const sent=[],windows=[],job={downloads,d};
+  let cancelled=false,done=0,network=0;
+  const run=()=>downloader(g,[job],(n,_,file,bytes)=>{
+    done+=n;network+=bytes;
+    if(done===128&&sent.length===1&&bytes>0)cancelled=true;
+  },async()=>{if(cancelled)throw Error('cancel');},n=>windows.push(n),{
+    authenticate:async()=>{},sleep:async()=>{},send:async(_,args)=>{
+      const hashes=args.slice(4).filter((_,k)=>k%4===3);
+      sent.push(hashes);
+      for(const hash of hashes)fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+hash+'.chunk'),data.get(hash));
+    }
+  });
+  await assert.rejects(run,/cancel/);assert.equal(sent.length,1);assert.equal(sent[0].length,1);
+  done=0;cancelled=false;
+  await run();
+  assert.deepEqual(sent.map(batch=>batch.length),[1,1,9,9,9,8]);
+  assert.equal(new Set(sent.flat()).size,37);assert.equal(network,37*128);assert.equal(done,37*128);
+  assert(Math.max(...windows)<=16);assert.deepEqual(fs.readdirSync(content),[]);
+});

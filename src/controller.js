@@ -8,6 +8,7 @@ const L = require('./local'),
 const { check } = L;
 const scratch = require('./stash');
 const layout = require('./layout');
+const desktop=require('./desktop'), recovery=require('./recovery');
 const online = require('./online');
 const { version, diagnostic } = require('./diagnostics');
 const network = require('./network');
@@ -28,7 +29,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     version,
     diagnostic: null,
     phase: 'scan',
-    mode: 'online',
+    mode: 'client',
     log: [],
     time: 0,
     authorized: false,
@@ -136,7 +137,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
   function waitForConfirmation() {
     s.qr = null;
     s.backup = { folder: s.backup.folder, status: 'idle' };
-    phase('review', '授权成功。请选择是否备份存档，然后确认更新。');
+    phase('review', s.mode==='client'?'请确认备份选择。下载完成后将正常退出 Steam，再写入游戏。':'授权成功。请选择是否备份存档，然后确认更新。');
     return new Promise((resolve, reject) => {
       const timer = setInterval(() => {
         if (['copying', 'choosing'].includes(s.backup.status)) return;
@@ -224,11 +225,23 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     };
     L.installPath(g.root, true);
     s.gameRoot = g.root;
+    if (s.mode==='client') {
+      online.eligible(g,false);
+      const result=desktop.discover(g);
+      if(result.current)return phase('current','本机 Steam 缓存与已安装版本一致。可切换独立下载在线核对。');
+      g=result.g;
+      plan=result.plan;
+      s.install.target=g.target;
+      s.prep.target=s.prep.pending=s.prep.manifests=true;
+      if(await showPlan()) phase('ready',s.recovery?'发现未完成的写入。确认后将核验缓存并恢复更新。':
+        '使用已登录的 Steam 下载，无需再次扫码。请暂停 Steam 中的 ARK 更新并退出游戏。');
+      return;
+    }
     if (s.mode==='online') {
       online.eligible(g,s.steam.steam);
       s.prep.pending=false;
       s.install.target=g.build;
-      if (g.flags===1558) return phase('online','检测到已暂停的 Steam 更新。登录后将核对官方清单，写入前还会检查文件锁和原文件。');
+      if (g.flags===1558 || g.flags===1556) return phase('online','检测到已暂停的 Steam 更新。登录后将核对官方清单，写入前还会检查文件锁和原文件。');
       return phase('online','无需在 Steam 预下载。退出游戏和 Steam 后登录，获取官方清单并计算所需空间。');
     }
     check(!(g.flags & (16|131072|262144|2097152|4194304)),
@@ -252,6 +265,9 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     );
   }
   async function showPlan() {
+    g.durable=true;
+    s.recovery = fs.existsSync(path.join(g.work,'started.json'));
+    recovery.prepare(g,plan,s.recovery);
     s.totals = plan.totals;
     for (const d of s.install.depots) {
       const j = plan.jobs.find((x) => x.d.id === d.id);
@@ -263,7 +279,6 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         (j.layout || []).reduce((n,r)=>n+(r.from ? r.size : 0),0),
       0,
     );
-    s.recovery = fs.existsSync(path.join(g.work, 'started.json'));
     Object.assign(s.totals,await E.space(g,plan,s.recovery));
     if (g.free < s.totals.needed) {
       s.diagnostic = diagnostic('scan',{code:'ARK-2001'});
@@ -282,7 +297,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     check(fs.existsSync(marker)===s.recovery &&
       (!s.recovery || fs.readFileSync(marker,'utf8')===identity),
       '上次计划与当前版本不一致，请用 Steam 修复','ARK-2002');
-    E.validateSource(g,jobs,s.recovery);
+    E.validateSource(g,jobs,s.recovery,true);
     return {record,marker,identity};
   }
   async function gate() {
@@ -313,14 +328,17 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
   }
   async function update(remember, method) {
     s.alert = '';
-    const direct = s.mode==='online';
+    const direct = s.mode==='online', viaSteam=s.mode==='client';
     const idlePhase = direct ? 'online' : 'ready';
     s.steam = L.client();
-    if (s.steam.game || s.steam.steam) {
+    if (viaSteam) {
+      if(s.steam.game || (!s.steam.active && s.totals.cache>s.totals.cached))throw desktop.problem(3302);
+      desktop.snapshot(g,plan);
+    } else if (s.steam.game || s.steam.steam) {
       phase(idlePhase, '请从系统托盘退出 Steam，并关闭 ARK 后再试。');
       return;
     }
-    E.checkIdle(g);
+    if(!viaSteam)E.checkIdle(g);
     L.folder(direct ? path.dirname(g.work) : g.work);
     const lock = path.join(path.dirname(g.work), 'update.instance');
     if (fs.existsSync(lock)) {
@@ -343,68 +361,71 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     try {
       let txInfo;
       if (!direct) txInfo=transaction();
-      const config=profile.network();
-      const route = network.resolveRoute(config);
-      ctx.httpChunks = config.mode==='direct' && config.httpChunks===true && !route.proxy && !route.pac;
-      ctx.directoryReport = row=>log('内容目录',row);
-      s.network.label = route.label;
-      log('本次网络 · ' + route.label);
-      if (route.directChunks) log('游戏数据块使用直连。');
-      ctx.network = network.activate(route);
-      phase(
-        'auth',
-        method === 'password'
-          ? '请切换到助手控制台登录。'
-          : remember && profile.saved()
-            ? '正在使用助手保存的授权自动登录。'
-            : '等待 Steam Guard 扫码授权。',
-      );
-      const client = await net.signIn(
-        ctx,
-        (qr) => {
-          s.qr = qr;
-        },
-        {
-          profile,
-          remember,
-          method,
-          report(message, warn) {
-            s.saved = profile.saved();
-            if (warn) s.alert = message;
-            else if (s.phase === 'auth') s.message = message;
-            log(message);
+      const config=viaSteam ? null : profile.network();
+      let client;
+      if(!viaSteam){
+        const route = network.resolveRoute(config);
+        ctx.httpChunks = config.mode==='direct' && config.httpChunks===true && !route.proxy && !route.pac;
+        ctx.directoryReport = row=>log('内容目录',row);
+        s.network.label = route.label;
+        log('本次网络 · ' + route.label);
+        if (route.directChunks) log('游戏数据块使用直连。');
+        ctx.network = network.activate(route);
+        phase(
+          'auth',
+          method === 'password'
+            ? '请切换到助手控制台登录。'
+            : remember && profile.saved()
+              ? '正在使用助手保存的授权自动登录。'
+              : '等待 Steam Guard 扫码授权。',
+        );
+        client = await net.signIn(
+          ctx,
+          (qr) => {
+            s.qr = qr;
           },
-        },
-      );
-      s.authorized = true;
-      await gate();
-      if (direct) {
-        s.qr=null;
-        phase('metadata','正在查询公开版本并核对已安装内容库的官方清单。');
-        const found=await online.discover(client,g,gate,(next,changes)=>{
-          s.install.target=next.target;
-          s.prep.pending=true;
-          s.prep.target=true;
-          const depot=g.depots.find(d=>d.id===2399831);
-          const planned=changes.find(d=>d.id===2399831)?.target || depot.old;
-          s.comparison={depot:'2399831',build:next.target,installed:depot.old,planned,online:planned};
-        });
+          {
+            profile,
+            remember,
+            method,
+            report(message, warn) {
+              s.saved = profile.saved();
+              if (warn) s.alert = message;
+              else if (s.phase === 'auth') s.message = message;
+              log(message);
+            },
+          },
+        );
+        s.authorized = true;
         await gate();
-        E.checkIdle(g);
-        if (found.current) {
-          s.install.target=found.g.target;
-          s.prep.target=true;
-          if (found.syncRecord) return phase('current','公开版本已变化，已安装的内容清单未变。无需下载游戏文件，请让 Steam 同步版本记录。');
-          return phase('current','已在线核对，本体和已安装的 DLC 均为最新版本。');
+        if (direct) {
+          s.qr=null;
+          phase('metadata','正在查询公开版本并核对已安装内容库的官方清单。');
+          const found=await online.discover(client,g,gate,(next,changes)=>{
+            s.install.target=next.target;
+            s.prep.pending=true;
+            s.prep.target=true;
+            const depot=g.depots.find(d=>d.id===2399831);
+            const planned=changes.find(d=>d.id===2399831)?.target || depot.old;
+            s.comparison={depot:'2399831',build:next.target,installed:depot.old,planned,online:planned};
+          });
+          await gate();
+          E.checkIdle(g);
+          if (found.current) {
+            s.install.target=found.g.target;
+            s.prep.target=true;
+            if (found.syncRecord) return phase('current','公开版本已变化，已安装的内容清单未变。无需下载游戏文件，请让 Steam 同步版本记录。');
+            return phase('current','已在线核对，本体和已安装的 DLC 均为最新版本。');
+          }
+          g=found.g;
+          plan=found.plan;
+          L.folder(g.work);
+          s.prep.manifests=true;
+          const disk=fs.statfsSync(g.root);
+          g.free=s.install.free=disk.bavail*disk.bsize;
+          if (!await showPlan()) return;
+          txInfo=transaction();
         }
-        g=found.g;
-        plan=found.plan;
-        L.folder(g.work);
-        s.prep.manifests=true;
-        const disk=fs.statfsSync(g.root);
-        g.free=s.install.free=disk.bavail*disk.bsize;
-        if (!await showPlan()) return;
-        txInfo=transaction();
       }
       const {jobs}=plan;
       const {record,marker,identity}=txInfo;
@@ -424,28 +445,40 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         return;
       }
       await gate();
-      E.checkIdle(g);
+      if(viaSteam)desktop.snapshot(g,plan);else E.checkIdle(g);
       const free = fs.statfsSync(g.root);
       const before = free.bavail * free.bsize;
       check(before >= (await E.space(g,plan,s.recovery)).needed,
         '游戏盘剩余空间不足，请释放空间后重新检测。','ARK-2001');
-      phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
-      const apps = await net.checkedMetadata(client,g,jobs,gate);
-      if (!direct) await net.verifyManifests(client, layout.manifestChecks(jobs,plan.witnesses), gate);
-      s.catalog = await enrichCatalog(s.catalog, g.depots, apps, client);
-      const fetch = net.downloader(client, {
-        report:log, slowSwitch:config.slowSwitch!==false, paused:()=>s.paused, pauseEpoch:()=>ctx?.pauseEpoch,
-      });
+      let fetch;
+      if(viaSteam){
+        fetch=async(d,hash)=>{
+          // Do not reopen Steam while the game is being written.
+          L.atomic(path.join(g.work,String(d.id),'repair.sha'),hash);
+          throw desktop.problem(3307);
+        };
+      } else {
+        phase('metadata', '核对公开版本和每个已安装 DLC 的清单。');
+        const apps = await net.checkedMetadata(client,g,jobs,gate);
+        if (!direct) await net.verifyManifests(client, layout.manifestChecks(jobs,plan.witnesses), gate);
+        s.catalog = await enrichCatalog(s.catalog, g.depots, apps, client);
+        fetch = net.downloader(client, {
+          report:log, slowSwitch:config.slowSwitch!==false, paused:()=>s.paused, pauseEpoch:()=>ctx?.pauseEpoch,
+        });
+      }
       await gate();
       phase('download', '正在下载并校验增量数据。');
       const downloaded=counter('download'), rate=E.downloadMeter();
       ctx.resetRate=()=>{ s.speed=rate(0,true); };
       const tick=setInterval(()=>{ s.speed=rate(0,s.paused); },1000);
       try {
-        await E.prefetch(g,jobs,fetch,(n,d,file,received)=>{
+        const progress=(n,d,file,received)=>{
           downloaded(n,d,file);
           s.speed=rate(received,s.paused);
-        },gate,n=>{ s.downloadWindow=n; },config);
+        };
+        const windowChanged=n=>{s.downloadWindow=n;};
+        if(viaSteam)await desktop.download(g,jobs,progress,gate,windowChanged);
+        else await E.prefetch(g,jobs,fetch,progress,gate,windowChanged,config);
       } finally {
         delete ctx.resetRate;
         clearInterval(tick);
@@ -453,7 +486,18 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       await gate();
       s.depot = null;
+      if(viaSteam){
+        phase('metadata','下载已校验。正在正常退出 Steam 并复核安装记录…');
+        desktop.snapshot(g,plan);
+        await desktop.shutdown(g,gate);
+        s.steam=L.client();
+        await gate();
+        desktop.snapshot(g,plan);
+        for(const {d} of jobs)if(d.marker&&!fs.existsSync(path.join(g.apps,'downloading',d.marker)))delete d.marker;
+      }
       E.checkIdle(g);
+      transaction();
+      if(s.recovery)await recovery.rebuild(g,jobs,gate);
       E.validateSource(g, jobs, s.recovery);
       guard = await E.guardFiles(g, jobs);
       E.validateSource(g, jobs, s.recovery);
@@ -515,6 +559,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       s.depot = null;
       const clean = await E.finishCleanup([
         () => layout.cleanup(tx,E.digest),
+        () => recovery.cleanup(g,jobs),
         () => E.cleanup(g,jobs),
         () => fs.unlinkSync(marker),
       ]);
@@ -575,7 +620,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       return;
     }
     if (key === 'confirm-update' || key === 'confirm-skip' || (key === 'cancel' && s.phase === 'review')) {
-      check(s.phase === 'review' && ctx?.confirm && s.authorized && !saving, 'Confirmation unavailable');
+      check(s.phase === 'review' && ctx?.confirm && (s.authorized || s.mode==='client') && !saving, 'Confirmation unavailable');
       if (key === 'confirm-update') check(s.backup.status === 'verified', 'Backup not verified');
       if (key === 'cancel') ctx.cancel = true;
       ctx.confirm();
@@ -655,8 +700,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       });
       return;
     }
-    if (['scan','scan-online','scan-legacy'].includes(key)) {
-      if (key!=='scan') s.mode=key==='scan-online'?'online':'legacy';
+    if (['scan','scan-client','scan-online','scan-legacy'].includes(key)) {
+      if (key!=='scan') s.mode=key.slice(5);
       phase('scan', '正在检查本机 Steam 库。');
       void task(async () => {
         await delay(50);
@@ -666,7 +711,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
     if (
       ['start', 'start-remember', 'start-pw', 'start-pw-save'].includes(key) &&
-      (s.phase==='online' && s.mode==='online' || s.phase==='ready' && plan && s.mode==='legacy')
+      (s.phase==='online' && s.mode==='online' || s.phase==='ready' && plan && (s.mode==='legacy' || s.mode==='client' && key==='start'))
     ) {
       check(!s.noticeRequired, '请先阅读安全声明');
       preview = null;
