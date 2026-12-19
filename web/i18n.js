@@ -3,6 +3,7 @@
 // Chinese source strings are the stable keys for both the UI and the update engine.
 // Keep the engine's original diagnostic text intact for classification and retries.
 const english = Object.freeze({
+  "Steam 已暂存部分游戏数据。请先腾出空间，让 Steam 完成当前任务。仅暂停不能解除锁定，请勿手动删除暂存文件。": "Steam has already staged game data. Free up space and let Steam finish this task. Pausing alone cannot clear this lock. Keep the staged files intact.",
   "Steam 已暂停任务，仍标记文件缺失并锁定安装。请先腾出空间，在 Steam 验证游戏文件。": "Steam paused the task but still reports missing files and a locked installation. Free up space and verify game files in Steam.",
   "Steam 标记文件缺失并锁定安装。请先检查磁盘空间，在 Steam 验证游戏文件。": "Steam reports missing files and a locked installation. Check free space and verify game files in Steam.",
   "Steam 已启动更新并锁定安装。请在下载页暂停 ARK，等待磁盘处理结束后重新检测。": "Steam started an update and locked the installation. Pause ARK on the Downloads page, wait for disk activity to finish and scan again.",

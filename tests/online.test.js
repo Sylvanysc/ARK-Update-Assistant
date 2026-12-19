@@ -352,3 +352,16 @@ test('one stale CDN 404 is retried on a different server before local fallback',
   assert.deepEqual(seen,['a.invalid','b.invalid']);
   assert.equal(s.phase,'review',s.message);assert.equal(s.localSource,false);
 });
+
+test('1044 with a current build and staged bytes needs Steam completion, including after pause',async t=>{
+  const {g,s,run}=paused1558(t,'"StateFlags" "1044" "BytesDownloaded" "55151648" "BytesStaged" "84952543"');
+  assert.equal(g.target,g.build);
+  for(const flags of [1044,1046,1558]){
+    g.flags=flags;
+    for(const key of ['scan-client','scan-online','scan-legacy']){
+      await run(key);
+      assert.equal(s.diagnostic.code,'ARK-1109');assert.match(s.message,/已暂存部分游戏数据/);
+    }
+  }
+  assert.equal(fs.readFileSync(g.file,'utf8'),g.text);
+});

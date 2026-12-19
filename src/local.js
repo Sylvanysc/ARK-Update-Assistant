@@ -84,6 +84,7 @@ function parse(text) {
     flags,
     emptyTransfer: get('BytesDownloaded') === '0' && get('BytesStaged') === '0',
     size: Number(get('SizeOnDisk')),
+    stagedBytes: Number(get('BytesStaged') || 0),
     stage: Number(get('BytesToStage') || 0),
     network: Number(get('BytesToDownload') || 0),
     pending: build !== target || !!(flags & 2),

@@ -18,6 +18,8 @@ function eligible(g, steamRunning=false) {
   if ((flags & 48) === 48) check(false, flags&512
     ? 'Steam 已暂停任务，仍标记文件缺失并锁定安装。请先腾出空间，在 Steam 验证游戏文件。'
     : 'Steam 标记文件缺失并锁定安装。请先检查磁盘空间，在 Steam 验证游戏文件。','ARK-1109');
+  if((flags===1044 || flags===1046 || flags===1558) && g.stagedBytes>0)
+    check(false,'Steam 已暂存部分游戏数据。请先腾出空间，让 Steam 完成当前任务。仅暂停不能解除锁定，请勿手动删除暂存文件。','ARK-1109');
   if(flags===1044 || flags===1046) check(false,
     'Steam 已启动更新并锁定安装。请在下载页暂停 ARK，等待磁盘处理结束后重新检测。','ARK-1109');
   // 1556 lacks the UpdateRequired bit. Never infer an untouched transfer
