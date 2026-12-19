@@ -10,5 +10,11 @@
     "id": 883743390,
     "download_count": 102,
     "digest": "sha256:d8ad032bf60e337abbb061b18834717419c1138d8dc7b2c7bdfe7c7d1b5868bc"
+  },
+  {
+    "tag": "v0.8.1",
+    "id": 904880544,
+    "download_count": 3,
+    "digest": "sha256:79804c66b8e53d168f0939dfb02caf40013fad046f3520bbea009fd0f3928d8a"
   }
 ]
