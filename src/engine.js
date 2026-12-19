@@ -257,7 +257,9 @@ async function verifyOld(g, jobs, step) {
   for (const j of jobs)
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
-      check((await digest(p, (n) => step?.(n, j.d, f.filename))) === f.previous, '原文件校验失败，请使用 Steam 验证游戏完整性','ARK-4001');
+      if ((await digest(p, (n) => step?.(n, j.d, f.filename))) !== f.previous)
+        throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
+          {code:'ARK-4001',failedFile:path.win32.basename(f.filename)});
     }
 }
 function cacheFile(g, j, op) {

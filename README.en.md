@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　ARK: Survival Ascended on Steam · Windows x64
 
-**[Download v0.8.0 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.0/ARK-Update-Assistant-v0.8.0-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.8.0)
+**[Download v0.8.1 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.1/ARK-Update-Assistant-v0.8.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.8.1)
 
 Why does Steam need so much free space for a small download? Even a small patch can require room to rebuild a large game archive. ARK Update Assistant reuses data already on disk, downloads missing chunks and writes them back to existing files in place.
 
@@ -11,16 +11,16 @@ In the demo below, the assistant downloads **1.70 GiB** and writes **188 GiB** i
 ![v0.7.2 sample plan showing download, write and verification progress alongside free space and the recommended reserve](docs/guide-en-plan.png)
 
 > [!WARNING]
-> **Back up your saves first.** The assistant patches files in place without a complete rollback copy. Interruptions may require a Steam repair or a fresh download. We tested client downloads, simulated patches and recovery. A complete live patch has yet to be tested end to end.
+> **Back up your saves first.** The assistant patches files in place without a complete rollback copy. Interruptions may require a Steam repair or a fresh download. We tested simulated downloads, patches and recovery in v0.8.1. A complete live patch has yet to be tested end to end.
 
-## What’s new in v0.8.0
+## What’s new in v0.8.1
 
 Finish any active update before extracting the new ZIP to a separate folder.
 
-- **Steam client downloads by default.** Stay signed in to Steam. The assistant checks local public build information and cached manifests. Steam downloads the chunks without a separate sign-in.
-- **Independent downloads remain available.** If the cache is incomplete or outdated, or Steam cannot return valid chunks, select **Fallback · Independent download**, exit Steam and sign in to the assistant for a live check.
-- **Recovery.** The assistant checks cached blocks and data already written. It saves temporary copies before moving blocks that could be overwritten.
-- **Interface fixes.** The notice buttons unlock more reliably when scrolled to the bottom. Both folder pickers come to the foreground.
+- **Steam client downloads.** After a one-chunk probe, the assistant gradually increases the number of outstanding requests and saves up to four verified chunks at once. After 20 seconds without a valid chunk, check the Steam download region and bandwidth limit. Speed still depends on Steam, the connection and storage.
+- **Installation checks.** Separate messages explain missing files, locks and started updates. For `ARK-4001`, open **Check installation** to see the file name and repair instructions.
+- **Previous manifests.** Independent downloads can use an exact Steam cache match when a previous manifest is unavailable. The confirmation screen shows the source. The target still requires online verification.
+- **Independent sign-in.** Timeouts identify the QR request, phone approval, account sign-in or server connection. Only a transient error before displaying a QR code triggers one automatic retry.
 
 ## Independent download settings
 
@@ -30,7 +30,6 @@ Steam manages its own connections in client mode. The proxy, concurrency and ser
 - **Multiple servers and persistent connections** · The assistant distributes chunks by server speed and load, reuses HTTPS connections and proxy tunnels, and overlaps downloads with cache writes. It checks all required chunks before modifying game files.
 - **Split routing** · Downloads follow your selected route by default. If sign-in works through a proxy but downloads are slow, try **Direct connection for game chunks only** in Network settings. Sign-in and manifests keep their existing route. Steam download servers can see your direct IP. Clear the checkbox if that route fails.
 - **Download progress** · Speed uses the last 10 seconds of verified network data, excluding local cache hits. The ETA covers downloads only.
-- **ARK-1109** · The assistant now shows Steam’s installation state and specific next steps. For StateFlags 1558, keep the download paused, exit Steam and ARK completely, then rescan in online mode.
 
 ## How updates work
 
@@ -38,7 +37,7 @@ The assistant leaves 2 GiB of available RAM for the system and budgets a quarter
 
 Client mode covers the base game and every installed DLC depot in the selected Steam record. No `.delta` file or separate purchase lookup is needed. Steam authorizes downloads. Missing required content stops the update.
 
-Independent downloads fetch official manifests online. If the old manifest is unavailable, select **Fallback · Steam pre-download**, let Steam prepare the update, pause it, exit Steam and rescan.
+Independent downloads request both manifests online first. If the previous manifest is unavailable, only a cache match for the installed depot, manifest ID and total size is considered. A local source alone cannot authorize removals or renames. If the old manifest remains unavailable, select **Fallback · Steam pre-download**, let Steam prepare the update, pause it, exit Steam and rescan.
 
 In independent mode, when a directory is empty, has no eligible HTTPS entries or temporarily fails, the assistant tries other Steam cells. A signed-in client can also use the Steam session directory after Web API timeouts. Network check and Activity show raw totals, rejection counts and candidate counts without server addresses. Candidate counts do not guarantee downloads.
 
@@ -69,7 +68,7 @@ Select **Try demo → Preview QR screen → Simulate approval → Simulate backu
 This build uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Run this command in PowerShell from the download folder and compare the result with `SHA256SUMS.txt` on the release page. If they differ, do not run the file.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.8.0-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.8.1-win-x64.zip -Algorithm SHA256
 ```
 
 You can also close ARK and use **Back up saves** without signing in. Each backup creates a separate `ARK-Saves-<timestamp>-<id>` folder with maps, characters, tribes, transfers, mod saves and settings from `ShooterGame\Saved`. Top-level caches, temporary files, logs and crash reports are skipped. The assistant checks SHA-256 hashes and records them in `backup.json`. This verifies that the copy matches its source. It cannot tell whether the original save loads in ARK.
@@ -87,7 +86,11 @@ You can also close ARK and use **Back up saves** without signing in. Each backup
 | `ARK-3301 / 3302 / 3304 / 3306` | Check the Steam session, local manifests and Downloads. Try independent downloads if the client cannot supply required data. |
 | `ARK-3303 / 3305` | Check for changed records, staged files or a Steam client that has not exited. Rescan once Steam has stopped writing. |
 | `ARK-3307 / 3308` | For 3307, leave Steam closed and switch to independent downloads for repair data. For 3308, verify the installation in Steam because the recovery plan no longer matches. |
-| `ARK-1109` | Check the displayed StateFlags. For 1558, keep the update paused, fully exit Steam and ARK, then rescan in online mode. If still blocked, follow the prompt in Steam. Do not edit the installation record. |
+| `ARK-1109` · 54 or 566 | Steam reports missing files and a lock. 566 also indicates a paused task. Back up saves, check free space, then right-click ARK in Steam → Properties → Installed Files → Verify integrity of game files. Wait for repairs and rescan. Leave StateFlags intact. |
+| `ARK-1109` · 1044 or 1046 | Pause the ARK update in Steam and wait for disk activity to finish. For 1556 or 1558 in independent mode, keep the update paused and exit Steam completely. Let Steam finish if files have already been staged. |
+| `ARK-1002` or `ARK-4001` | If ArkAscended.exe is missing or an original file fails verification, open **Check installation**. Check free space and quarantine history, then verify files in Steam. This can start a download. Avoid replacing the executable. |
+| Sign-in timeout or `NET_ACCESS` | Check mobile approval, network or firewall rules as indicated. You can sign in to desktop Steam and switch to client mode. A successful network test cannot guarantee sign-in. |
+| Slow client downloads | Outstanding chunks count requests submitted to Steam and awaiting verification. Check Steam region and bandwidth settings. During downloads you can cancel, wait for the task to stop, switch to independent mode and exit Steam. Never interrupt writes. |
 | Low space or `ARK-2001` | **Manage cache** previews space you can reclaim. Confirm to remove verified chunks from completed patches. Active tasks, recovery data, backups and unknown files are preserved. Allow extra space if your save backup goes on the game drive. |
 | Sign-in fails with `ARK-3001` or `3002` | `3001` is a general sign-in failure. `3002` indicates a sign-in directory issue. Check Steam security prompts. Use **Network check** to inspect both directories. If you do not use a proxy, try Direct from the status bar gear or a mobile hotspot. |
 | No HTTPS servers or interrupted download | `3102` means no eligible servers. `3103` indicates an invalid directory response. Try another trusted connection and rescan the same plan to reuse verified chunks. |
@@ -117,7 +120,7 @@ Keep sign-in QR codes, verification codes, tokens, console links, saves, full co
 
 ## Technical reference
 
-[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.8.0 release notes](docs/RELEASE.md)
+[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.8.1 release notes](docs/RELEASE.md)
 
 <details>
 <summary>Disk space, file handling and local data</summary>
@@ -148,10 +151,10 @@ npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.8.0
+node tools/provenance.js dist/v0.8.1
 ```
 
-The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.8.0`.
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.8.1`.
 
 </details>
 

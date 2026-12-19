@@ -141,7 +141,10 @@ function locate({steam: override, selected, report = {}} = {}) {
       }
     }
     const missingExe=!fs.existsSync(exe);
-    if(missingExe&&!interrupted)return;
+    if(missingExe&&!interrupted){
+      if(fs.existsSync(root))report.missingExe=true;
+      return;
+    }
     installPath(root,true);
     if(!missingExe)installPath(exe);
     const stat = fs.statfsSync(root);
@@ -172,6 +175,7 @@ function locate({steam: override, selected, report = {}} = {}) {
     {code:'ARK-1004',choices:found.map(x=>x.root)});
   if(found.length) return found[0];
   if(problem) throw problem;
+  if(report.missingExe)return;
   check(!manual,'所选文件夹与 Steam 安装记录不匹配，请重新选择。','ARK-1005');
   check(fs.existsSync(steam),'未找到 Steam 目录，请启动 Steam 后重新检测。','ARK-1001');
   return null;

@@ -125,6 +125,16 @@ function button(t, cb) {
   $('content').append(b);
   return b;
 }
+function repairHelp(s) {
+  modal('repair','如何检查安装');
+  note(s.message);
+  if(s.failedFile)note(tr('校验失败的文件')+' · '+s.failedFile);
+  note('先备份存档并退出游戏。检查游戏盘剩余空间和安全软件的隔离记录。');
+  note('在 Steam 库中右键 ARK → 属性 → 已安装文件 → 验证游戏文件的完整性。验证可能触发下载，请预留空间。');
+  note('等待 Steam 修复结束，再重新检测。不要手改 StateFlags、删除安装记录或替换主程序。');
+  button('Steam 下载页 ↗',()=>{close();send('steam');});
+  button('知道了',close);
+}
 function scratchSummary(t) {
   if (!t?.ramPeak && !t?.spill) return '';
   return tr('调度内存峰值') + ' ' + bytes(t.ramPeak) + ' · ' +
@@ -545,6 +555,7 @@ function showBackup(review) {
     reviewShown = true;
     if (!sim && actual.mode!=='legacy') {
       const {install,totals,recovery}=actual;
+      if(actual.localSource)note('旧版清单取自 Steam 本机缓存，目标清单已在线核对。');
       note([tr(recovery?'继续未完成的更新':actual.mode==='client'?'Steam 客户端下载':'在线规划'),install.build+' → '+install.target].join(' · '));
       note([tr('网络下载')+' '+bytes(totals.download),tr('建议预留空间')+' '+bytes(totals.needed)].join('  ·  '));
       if (scratchSummary(totals)) note(scratchSummary(totals));
@@ -892,7 +903,13 @@ function paint(s) {
     bind('alt', ['old', 'metadata'].includes(p) ? '取消' : '', () => send('cancel'));
   } else {
     bind('main', '重新检测', () => send('scan'));
-    bind('alt', 'Steam 下载页 ↗', () => send('steam'));
+    const code=s.diagnostic?.code;
+    if(code==='ARK-4001' || code==='ARK-1002' && s.prep?.missingExe ||
+      code==='ARK-1109' && ((g?.flags&48)===48 || (g?.flags&128)))
+      bind('alt','如何检查安装',()=>repairHelp(s));
+    else if(code==='ARK-3207' && s.mode==='online')bind('alt','备用方案 · Steam 预下载',()=>send('scan-legacy'));
+    else if(s.mode!=='client' && ['TIMEOUT','ETIMEDOUT','NET_ACCESS','TLS'].includes(code))bind('alt','切回 Steam 客户端',()=>send('scan-client'));
+    else bind('alt', 'Steam 下载页 ↗', () => send('steam'));
   }
   text(
     'speed',
@@ -925,7 +942,8 @@ function paint(s) {
   $('bars').replaceChildren(...bars);
   text(
     'hint',
-    p === 'download' && s.mode==='client' ? tr('Steam 客户端下载')+' · '+tr('已验证的数据块可续用') : p === 'download' && s.downloadWindow
+    p === 'download' && s.mode==='client' ? tr('Steam 客户端下载')+' · '+tr('等待返回的数据块')+' '+(s.downloadWindow||0)+' · '+
+      (!s.paused && s.deliveryLag>=20 ? tr('暂未收到有效数据。请检查 Steam 下载地区和限速设置，持续缓慢可取消后切换独立下载。') : tr('已验证的数据块可续用')) : p === 'download' && s.downloadWindow
       ? tr('下载并发上限') + ' ' + s.downloadWindow + ' · ' +
         (s.network?.parallel ? tr('手动设置')+' '+s.network.parallel : tr('根据网络和可用内存自动调整')) +
         (!s.paused && s.speed>0 && t?.download>d.download ?

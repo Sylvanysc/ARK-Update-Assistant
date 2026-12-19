@@ -41,6 +41,7 @@ function codeOf(e) {
   if (/^[3-5]\d\d$/.test(String(http))) return 'HTTP ' + http;
   if (Number.isInteger(e?.eresult) && e.eresult > 0 && e.eresult <= 999)
     return 'Steam EResult ' + e.eresult;
+  if (['EACCES','EPERM'].includes(e?.code) && !e.path && (e.syscall==='connect' || /^connect (EACCES|EPERM)\b/.test(text))) return 'NET_ACCESS';
   if (systemCodes.includes(e?.code)) return e.code;
   if (/socket hang up|ECONNRESET/i.test(text)) return 'ECONNRESET';
   if (/^(ERR_TLS_|CERT_|UNABLE_TO_VERIFY|SELF_SIGNED|DEPTH_ZERO)/.test(e?.code||'')) return 'TLS';

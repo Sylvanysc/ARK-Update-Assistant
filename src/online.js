@@ -13,6 +13,13 @@ function eligible(g, steamRunning=false) {
   check(Number.isSafeInteger(flags) && flags>0 && flags<=0xffffffff && (flags&4) &&
     (!(flags & (1|8|128|2048)) || (flags===678 && g.interrupted && g.emptyTransfer)),
     'Steam 未确认游戏安装完整，请在客户端检查安装或验证文件。','ARK-1109');
+  // The same lock bit appears during startup and when Steam needs to repair files.
+  // Do not treat a paused repair as an untouched, paused update.
+  if ((flags & 48) === 48) check(false, flags&512
+    ? 'Steam 已暂停任务，仍标记文件缺失并锁定安装。请先腾出空间，在 Steam 验证游戏文件。'
+    : 'Steam 标记文件缺失并锁定安装。请先检查磁盘空间，在 Steam 验证游戏文件。','ARK-1109');
+  if(flags===1044 || flags===1046) check(false,
+    'Steam 已启动更新并锁定安装。请在下载页暂停 ARK，等待磁盘处理结束后重新检测。','ARK-1109');
   // 1556 lacks the UpdateRequired bit. Never infer an untouched transfer
   // from absent counters. The online plan still needs a fresh public target.
   if (flags===1558 || flags===1556) {
@@ -32,13 +39,28 @@ function eligible(g, steamRunning=false) {
     '已安装内容库的编号或清单无效，请在 Steam 验证游戏文件。','ARK-1109');
 }
 
-async function previous(client,d,gate) {
+function cachedPrevious(g,d) {
+  // Only the installed revision, never a target, deletion witness or near match.
+  const {plain}=require('./local'), P=require('./plan');
+  try {
+    const dir=path.join(g.steam,'depotcache');
+    const file=path.join(dir,d.id+'_'+d.old+'.manifest');
+    plain(dir,true);
+    plain(file);
+    const manifest=P.loadManifest(file);
+    if(+manifest.depot_id!==d.id || String(manifest.gid_manifest)!==d.old) return;
+    return {manifest,hash:P.fingerprint(manifest),local:true};
+  } catch { return; }
+}
+async function previous(client,d,gate,g) {
   let result;
   try {
     result=await net.fetchManifest(client,{...d,target:d.old},gate);
   } catch (error) {
     if (!['ARK-3104','HTTP 404','HTTP 410','Steam EResult 9','Steam EResult 15'].includes(codeOf(error))) throw error;
-    check(false,'无法获取旧版官方清单。请核对账号权限，或选择「备用方案 · Steam 预下载」。','ARK-3207');
+    await gate();
+    if (g) result=cachedPrevious(g,d);
+    check(result,'旧版清单不可用。请核对账号权限，让 Steam 同步清单后重试，或选择「备用方案 · Steam 预下载」。','ARK-3207');
   }
   const size=result.manifest.files.reduce((total,f)=>total+((f.flags&64)?0:f.size),0);
   check(Number.isSafeInteger(size) && size===d.size,'清单文件大小与安装记录不一致，请使用 Steam 验证游戏。','ARK-3205');
@@ -67,11 +89,16 @@ async function discover(client, installation, gate, progress) {
   progress(g,changed);
   const jobs=[], witnesses=[];
   for (const d of changed) {
-    const source = await previous(client,d,gate);
+    const source = await previous(client,d,gate,g);
     const target = await net.fetchManifest(client,d,gate);
     check(target.manifest.files.some(f=>!(f.flags&64) && f.size>0) || d.size===0,
       '目标内容库为空，已停止。请使用 Steam 验证游戏。','ARK-3205');
     const job = E.makeJob(d,source.manifest,target.manifest);
+    if(source.local) {
+      check(!job.layout.some(row=>row.kind!=='added'),
+        '旧版清单仅有本机缓存，无法在线确认移除或改名。请选择「备用方案 · Steam 预下载」或使用 Steam 更新。','ARK-3207');
+      job.localSource=true;
+    }
     check(job.sourceHash===source.hash && job.targetHash===target.hash,
       '清单编号不匹配','ARK-3205');
     jobs.push(job);

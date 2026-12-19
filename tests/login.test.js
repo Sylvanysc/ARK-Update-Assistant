@@ -195,3 +195,43 @@ test('notice acknowledgement, persistent dismissal and reset are independent of 
   second.action('notice-reset');
   assert(start().state.noticeRequired);
 });
+
+test('QR retries once before display, never after display or access denial', async t=>{
+  const {friendly}=require('../src/connection');
+  for(const [code,shown,expected,pattern] of [
+    ['ETIMEDOUT',false,2,/二维码超时/],['ETIMEDOUT',true,1,/手机确认超时/],
+    ['EACCES',false,1,/网络连接/],['CERT_HAS_EXPIRED',false,1,/证书/]
+  ]){
+    const a=mock(t,false);let scans=0;
+    await assert.rejects(signIn(a.ctx,()=>{},a.options,{
+      wait:async()=>{},scan:async(_,display)=>{
+        scans++;if(shown)display('example');
+        throw Object.assign(Error('failed'),{code,syscall:'connect'});
+      }
+    }),e=>{assert.match(friendly(e,'auth'),pattern);return true;});
+    assert.equal(scans,expected);
+  }
+  assert.equal(require('../src/diagnostics').codeOf({code:'EACCES',syscall:'open',path:'file'}),'EACCES');
+});
+test('saved session timeout gives specific guidance and preserves the grant',async t=>{
+  const a=mock(t);
+  a.db.save(grant('previous'));a.failures.push(Error('timeout'));
+  await assert.rejects(a.run(),e=>/登录服务器超时/.test(require('../src/connection').friendly(e,'auth')));
+  assert.equal(a.scans,0);assert(a.db.saved());
+});
+
+test('cancelling a pending QR request closes it immediately and again on late resolution',async t=>{
+  const a=mock(t,false),proto=require('steam-session').LoginSession.prototype;
+  let resolve,stops=0;
+  t.mock.method(proto,'startWithQR',()=>new Promise(r=>{resolve=r;}));
+  t.mock.method(proto,'cancelLoginAttempt',()=>{stops++;});
+  const run=signIn(a.ctx,url=>assert.equal(url,null),a.options);
+  a.ctx.cancel=true;
+  a.ctx.cancelLogin();
+  await assert.rejects(run,/已取消/);
+  assert.equal(stops,1);
+  resolve({qrChallengeUrl:'late'});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(stops,2);
+  assert.equal(a.ctx.session,null);
+});

@@ -174,20 +174,42 @@ async function download(g,jobs,step,gate,show,options={}){
     }
     // A client can accept the command and still return no file. Probe each
     // depot first and retry stalled rows before dispatching more work.
-    let cursor=0,probed=false;
+    // Steam controls the transport. Keep its queue fed without spawning
+    // parallel Steam processes or issuing a large backlog on a slow route.
+    let cursor=0,probed=false,window=18,delivered=0,poll=40;
     const retry=[];
     while(cursor<pending.length||active.size||retry.length){
       await gate();
-      for(const row of active.values()){
-        if(await collect(row)){active.delete(row.file);probed=true;}
-        else if(now()-row.sent>45000){
-          if(row.attempts>=3)throw problem(3304);
-          active.delete(row.file); retry.push(row);
+      const rows=[...active.values()];
+      let completed=0,stalled=false,slow=false;
+      for(let i=0;i<rows.length;i+=4){
+        // Flush up to four verified cache files at once. Drain the group
+        // before throwing so a cancelled task cannot leak writes into a retry.
+        const group=rows.slice(i,i+4);
+        const results=await Promise.allSettled(group.map(collect));
+        for(const [k,result] of results.entries()){
+          const row=group[k];
+          if(result.status==='rejected')throw result.reason;
+          if(result.value){
+            if(now()-row.sent>10000)slow=true;
+            active.delete(row.file);probed=true;completed++;
+          }else if(now()-row.sent>45000){
+            if(row.attempts>=3)throw problem(3304);
+            active.delete(row.file);retry.push(row);stalled=true;
+          }
         }
+        await gate();
       }
-      if((retry.length||cursor<pending.length)&&active.size<=(probed?7:0)){
-        const batch=[];
-        while((retry.length||cursor<pending.length)&&batch.length<(probed?9:1)){
+      delivered+=completed;
+      if(stalled || slow){
+        window=9;delivered=0;
+      }else if(delivered>=window && window<36){
+        window+=9;delivered=0;
+      }
+      if(completed||stalled){poll=40;show(active.size);}
+      if((retry.length||cursor<pending.length)&&active.size<=(probed?Math.max(4,window-9):0)){
+        const batch=[],capacity=probed?Math.min(9,window-active.size):1;
+        while((retry.length||cursor<pending.length)&&batch.length<capacity){
           const row=retry.pop()||pending[cursor++];
           if(cursor%64===0)await gate();
           if(await collect(row))continue;
@@ -206,7 +228,10 @@ async function download(g,jobs,step,gate,show,options={}){
         for(const row of batch){row.sent=now();row.attempts++;active.set(row.file,row);}
         show(active.size);
         await send(g,command(g,j.d,batch.map(row=>row.op)));
-      }else if(active.size)await sleep(150);
+      }else if(active.size){
+        await sleep(poll);
+        poll=Math.min(180,poll+20);
+      }
     }
     for(const op of j.downloads.values()){
       if(++checked%64===0){await delay(0);await gate();}

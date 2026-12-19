@@ -227,7 +227,7 @@ test('1558 cannot bypass a failed old-file hash or commit an invalid patch',asyn
   const {g,s,run,read}=paused1558(t);
   fs.writeFileSync(path.join(g.root,base+'.bin'),'XYZ');
   await run('scan');await run('start');assert.equal(s.phase,'review',s.message);
-  await run('confirm-skip');assert.equal(s.diagnostic.code,'ARK-4001');
+  await run('confirm-skip');assert.equal(s.diagnostic.code,'ARK-4001');assert.equal(s.failedFile,base+'.bin');
   assert.equal(read(base),'XYZ');assert.equal(fs.readFileSync(g.file,'utf8'),g.text);
 });
 function diskPlan(t) {
@@ -284,4 +284,71 @@ test('manual fallback still requires Steam markers and can switch back',async t=
   g.pending=true;g.target='27347080';
   await run('scan-legacy');assert.equal(s.diagnostic.code,'ARK-1102');
   await run('scan-online');assert.equal(s.phase,'online');
+});
+
+test('locked with missing files is actionable in all modes and never starts a repair write',async t=>{
+  const {g,s,run,read}=paused1558(t);
+  for(const flags of [54,566,1044,1046]){
+    g.flags=flags;
+    for(const key of ['scan-client','scan-online','scan-legacy']){
+      await run(key);
+      assert.equal(s.diagnostic?.code,'ARK-1109',s.message);
+      assert.match(s.message,flags<1000?/文件缺失并锁定/:/暂停 ARK/);
+      if(flags===566)assert.match(s.message,/已暂停/);
+      assert.equal(s.install.flags,flags);
+      assert.equal(read(base),'AAA');
+    }
+  }
+});
+async function oldCache(t,mutate=()=>{}){
+  const ctx=fixture(t),{g,client}=ctx;
+  const load=client.getRawManifest;
+  const old=JSON.parse((await load(2399830,base,installed)).manifest);
+  mutate(old);
+  const cache=path.join(g.steam,'depotcache');
+  fs.mkdirSync(cache);
+  fs.writeFileSync(path.join(cache,base+'_'+installed+'.manifest'),JSON.stringify(old));
+  client.getRawManifest=async(owner,id,gid)=>{
+    if(gid===installed)throw Error('HTTP 404');
+    return load(owner,id,gid);
+  };
+  return ctx;
+}
+test('3207 exact local history plus authenticated target still requires confirmation and verifies data',async t=>{
+  const {s,run,read}=await oldCache(t);
+  await run('scan');await run('start');assert.equal(s.phase,'review',s.message);
+  assert.equal(s.localSource,true);assert.equal(read(base),'AAA');
+  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(read(base),'BBB');assert.equal(read(dlc),'DDD');
+});
+for(const [what,mutate,code] of [
+  ['wrong id',m=>m.depot_id++,'ARK-3207'],
+  ['wrong revision',m=>m.gid_manifest=target,'ARK-3207'],
+  ['wrong size',m=>m.files[0].size++,'ARK-3205'],
+  ['local-only deletion',m=>m.files[0].filename='extra.bin','ARK-3207'],
+])test('history fallback rejects '+what,async t=>{
+  const {s,run,read}=await oldCache(t,mutate);
+  await run('scan');await run('start');
+  assert.equal(s.diagnostic?.code,code,s.message);assert.equal(read(base),'AAA');
+});
+test('a missing target cannot be replaced by a cached manifest',async t=>{
+  const {s,run,client,read}=await oldCache(t);
+  client.getRawManifest=async()=>{throw Error('HTTP 403');};
+  await run('scan');await run('start');
+  assert.equal(s.diagnostic?.code,'ARK-3104',s.message);assert.equal(read(base),'AAA');
+});
+
+test('one stale CDN 404 is retried on a different server before local fallback',async t=>{
+  const {s,run,client}=fixture(t),load=client.getRawManifest,seen=[];
+  client.getContentServers=async()=>({servers:['a.invalid','b.invalid'].map(Host=>({Host,https_support:'mandatory'}))});
+  client.getRawManifest=async function(owner,id,gid){
+    if(gid===installed){
+      seen.push((await this.getContentServers()).servers[0].Host);
+      if(seen.length===1)throw Error('HTTP 404');
+    }
+    return load(owner,id,gid);
+  };
+  await run('scan');await run('start');
+  assert.deepEqual(seen,['a.invalid','b.invalid']);
+  assert.equal(s.phase,'review',s.message);assert.equal(s.localSource,false);
 });

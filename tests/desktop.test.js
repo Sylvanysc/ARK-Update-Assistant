@@ -215,3 +215,64 @@ test('client probes one chunk, pipelines batches, cancels safely and resumes onl
   assert.equal(new Set(sent.flat()).size,37);assert.equal(network,37*128);assert.equal(done,37*128);
   assert(Math.max(...windows)<=16);assert.deepEqual(fs.readdirSync(content),[]);
 });
+
+test('delayed Steam delivery refills a bounded queue and persists chunks in parallel',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),files=new Map();
+  for(let i=0;i<92;i++){
+    const value=Buffer.alloc(256,i),sha=L.sha(value);
+    files.set(sha,value);downloads.set(sha,{sha,file:'large',compressed:128,len:256});
+  }
+  const E=require('../src/engine'),store=E.storeChunk;
+  let outstanding=0,peak=0,now=0,received=0;
+  t.mock.method(E,'storeChunk',async(...args)=>{
+    peak=Math.max(peak,++outstanding);try{await store(...args);}finally{outstanding--;}
+  });
+  const queued=[],sent=new Set(),windows=[];
+  await downloader(g,[{downloads,d}],()=>received++,async()=>{},n=>windows.push(n),{
+    now:()=>now, authenticate:async()=>{},send:async(_,args)=>{
+      const batch=args.slice(4).filter((_,k)=>k%4===3);
+      assert(batch.length<=9);
+      for(const hash of batch){assert(!sent.has(hash));sent.add(hash);queued.push(hash);}
+    },sleep:async ms=>{
+      now+=ms;assert(now<10000);
+      for(const hash of queued.splice(0,9))
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+hash+'.chunk'),files.get(hash));
+    }
+  });
+  assert.equal(received,92);assert.equal(peak,4);assert.equal(outstanding,0);
+  assert(Math.max(...windows)>16 && Math.max(...windows)<=36);
+  assert.equal(windows.at(-1),0);assert.deepEqual(fs.readdirSync(content),[]);
+});
+
+test('1002 tells a missing executable apart from an absent library',async t=>{
+  const {root,file,text,run,s}=fixture(t);
+  fs.unlinkSync(path.join(root,main));
+  const report={};
+  assert(!native({steam:path.dirname(path.dirname(file)),report}));
+  assert.equal(report.missingExe,true);
+  t.mock.method(L,'locate',({report})=>native({steam:path.dirname(path.dirname(file)),report}));
+  await run('scan');
+  assert.equal(s.diagnostic?.code,'ARK-1002');assert.match(s.message,/ArkAscended\.exe/);
+  assert.equal(fs.readFileSync(file,'utf8'),text);
+});
+
+test('slow client probe keeps a smaller queue, without duplicate retries',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),files=new Map();
+  for(let i=0;i<23;i++){
+    const data=Buffer.alloc(256,i),sha=L.sha(data);
+    files.set(sha,data);downloads.set(sha,{sha,file:'large',compressed:128,len:256});
+  }
+  const windows=[],queued=[],sent=[];
+  let now=0;
+  await downloader(g,[{downloads,d}],()=>{},async()=>{},n=>windows.push(n),{
+    now:()=>now,authenticate:async()=>{},send:async(_,args)=>{
+      const batch=args.slice(4).filter((_,k)=>k%4===3);
+      queued.push(...batch);sent.push(...batch);
+    },sleep:async()=>{
+      now+=11000;
+      const hashes=queued.splice(0,5);
+      for(const hash of hashes)fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+hash+'.chunk'),files.get(hash));
+    }
+  });
+  assert.equal(sent.length,23);assert.equal(Math.max(...windows),9);
+});

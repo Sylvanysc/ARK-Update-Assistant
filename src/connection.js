@@ -20,6 +20,13 @@ function friendly(e, stage) {
   const m = String(e.message || '');
   const code = codeOf(e);
   const kind=diagnostic(stage,e).code;
+  if(code==='NET_ACCESS')return '系统拒绝了网络连接。请检查防火墙或加速器规则，或换用可信网络。';
+  if(stage==='auth' && ['TIMEOUT','ETIMEDOUT'].includes(code)){
+    if(e.loginStep==='confirm')return '等待手机确认超时。请检查手机网络，重新获取二维码并在 Steam 令牌中确认。';
+    if(e.loginStep==='session')return '连接 Steam 登录服务器超时。请运行网络检测，或登录桌面 Steam 后切回客户端下载。';
+    if(e.loginStep==='password')return '账号登录超时。请检查 Steam 令牌或邮箱提示，或切回 Steam 客户端下载。';
+    return '请求 Steam 登录二维码超时。请运行网络检测，或登录桌面 Steam 后切回客户端下载。';
+  }
   if(kind==='ARK-3002')return 'Steam 登录服务器目录不可用。请先运行网络检测，检查代理或更换可信网络。';
   if(kind==='ARK-3004')return '本次授权不可用，请重新检测';
   if(kind==='ARK-3101')return '数据块下载被拒绝（HTTP 403）。请在 Steam 核对助手登录账号的游戏和地图权限，不要反复重试。';
@@ -67,9 +74,19 @@ async function scanCode(ctx, display) {
   });
   wait.catch(() => {});
   try {
-    const { qrChallengeUrl } = await timed(session.startWithQR(), 30000);
+    // A late start response can re-enable polling after cancellation.
+    const start=session.startWithQR().then(result=>{
+      if(ctx.session!==session || ctx.cancel) {
+        session.cancelLoginAttempt();
+        throw Error('已取消授权');
+      }
+      return result;
+    });
+    const { qrChallengeUrl } = await timed(Promise.race([start,wait]), 30000);
     if (ctx.cancel) throw Error('已取消授权');
-    display(await QR.toDataURL(qrChallengeUrl, { margin: 3, width: 300 }));
+    const image=await QR.toDataURL(qrChallengeUrl, { margin: 3, width: 300 });
+    if(ctx.cancel)throw Error('已取消授权');
+    display(image);
     await wait;
     if (ctx.cancel) throw Error('已取消授权');
     display(null);
@@ -256,6 +273,7 @@ async function signIn(ctx, display, { profile, remember, report, method = 'qr' }
       return client;
     } catch (e) {
       logout(ctx);
+      e.loginStep='session';
       throw e;
     } finally {
       latest = value = null;
@@ -286,10 +304,28 @@ async function signIn(ctx, display, { profile, remember, report, method = 'qr' }
     report('已保存的授权无法使用，请重新扫码。');
   }
   cancelled();
-  let value =
-    method === 'password'
-      ? await (deps.password || passwordLogin)(ctx, report)
-      : await scan(ctx, display);
+  let value;
+  if (method==='password') {
+    try { value=await (deps.password || passwordLogin)(ctx,report); }
+    catch(e){e.loginStep='password';throw e;}
+  } else {
+    // Only a transient failure before a QR was displayed can be retried.
+    // Never repeat a password submission, Guard prompt or saved session.
+    let shown=false;
+    for(let attempt=0;attempt<2;attempt++){
+      try {
+        value=await scan(ctx,url=>{if(url)shown=true;display(url);});
+        break;
+      } catch(e) {
+        cancelled();
+        e.loginStep=shown?'confirm':'qr';
+        if(shown || attempt || !['TIMEOUT','ETIMEDOUT','ECONNRESET','EAI_AGAIN'].includes(codeOf(e)))throw e;
+        report('二维码请求暂时中断，正在重新连接一次。');
+        await (deps.wait || delay)(1000);
+        cancelled();
+      }
+    }
+  }
   cancelled();
   check(usable(value), '本次授权不可用，请重新检测');
   try { return connect(value, false); } finally { value = null; }
@@ -370,7 +406,7 @@ async function fetchManifest(client,d,gate){
   let raw;
   const candidates=nodes.slice(0,3);
   const started=Date.now();
-  let expanded=false;
+  let expanded=false,missingOnce=false;
   for (const {server} of candidates) {
     const facade = {
       getContentServers: async () => ({ servers: [server] }),
@@ -389,7 +425,10 @@ async function fetchManifest(client,d,gate){
       break;
     } catch (e) {
       if(codeOf(e)==='HTTP 403')throw Object.assign(Error('Manifest HTTP 403'),{code:'ARK-3104'});
-      if (!retryable(e)) throw e;
+      if (!retryable(e)) {
+        if(missingOnce || !['HTTP 404','HTTP 410'].includes(codeOf(e)))throw e;
+        missingOnce=true;
+      }
       await gate();
       if (Date.now()-started >= 180000) throw e;
       if (server===candidates.at(-1).server) {

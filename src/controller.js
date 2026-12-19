@@ -178,6 +178,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     preview = null;
     s.history = null;
     s.alert = '';
+    delete s.failedFile;
+    delete s.localSource;
     s.prep = {libraries:0,skipped:0};
     s.manifestCheck=s.comparison=null;
     s.choices = [];
@@ -204,6 +206,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
     if (!g) {
       s.diagnostic = diagnostic('scan',{code:'ARK-1002'});
+      if(s.prep.missingExe)return phase('missing','已找到安装记录，但缺少 ArkAscended.exe。请检查剩余空间，并在 Steam 验证游戏文件。');
       return phase('missing', '没有找到 Steam 版 ARK，请检查库目录或在 Steam 中完成安装。');
     }
     s.prep.installed = true;
@@ -244,6 +247,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       if (g.flags===1558 || g.flags===1556) return phase('online','检测到已暂停的 Steam 更新。登录后将核对官方清单，写入前还会检查文件锁和原文件。');
       return phase('online','无需在 Steam 预下载。退出游戏和 Steam 后登录，获取官方清单并计算所需空间。');
     }
+    if(g.flags&16) online.eligible(g,s.steam.steam);
     check(!(g.flags & (16|131072|262144|2097152|4194304)),
       'Steam 标记文件已锁定或正在处理。请退出 Steam 后切回在线规划并重新检测。','ARK-1109');
     if (!g.pending) {
@@ -419,6 +423,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           }
           g=found.g;
           plan=found.plan;
+          s.localSource=plan.jobs.some(job=>job.localSource);
+          if(s.localSource)log('旧版清单取自 Steam 本机缓存，目标清单已在线核对。');
           L.folder(g.work);
           s.prep.manifests=true;
           const disk=fs.statfsSync(g.root);
@@ -470,9 +476,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       phase('download', '正在下载并校验增量数据。');
       const downloaded=counter('download'), rate=E.downloadMeter();
       ctx.resetRate=()=>{ s.speed=rate(0,true); };
-      const tick=setInterval(()=>{ s.speed=rate(0,s.paused); },1000);
+      let lastDelivery=Date.now();
+      const tick=setInterval(()=>{
+        s.speed=rate(0,s.paused);
+        if(s.paused || !s.downloadWindow)lastDelivery=Date.now();
+        if(viaSteam)s.deliveryLag=Math.floor((Date.now()-lastDelivery)/1000);
+      },1000);
       try {
         const progress=(n,d,file,received)=>{
+          lastDelivery=Date.now();
           downloaded(n,d,file);
           s.speed=rate(received,s.paused);
         };
@@ -482,6 +494,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       } finally {
         delete ctx.resetRate;
         clearInterval(tick);
+        delete s.deliveryLag;
         delete s.downloadWindow;
       }
       await gate();
@@ -601,6 +614,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         phase('blocked', e.message);
         return;
       }
+      if(e.code==='ARK-4001' && e.failedFile) s.failedFile=e.failedFile;
       const reason = net.friendly(e, s.phase);
       phase('error', reason + (wasWrite ? ' 请勿启动游戏。重新检测并恢复，或使用 Steam 修复。' : ''));
     } finally {

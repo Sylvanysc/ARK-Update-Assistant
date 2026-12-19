@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · v0.8.0 local test build
+ARK Update Assistant · Windows x64 · v0.8.1
 
 Steam client downloads (default)
 
@@ -42,7 +42,15 @@ Expand Update readiness to inspect each check. Choose game folder offers detecte
 Independent download concurrency · Choose Auto, a preset or a positive custom value in Network settings. The fixed limit of 16 is gone. Auto adapts to throughput and retries. Low memory and queued disk writes can reduce active downloads.
 Multiple servers and persistent connections · The assistant distributes chunks by server speed and load, reuses HTTPS connections and proxy tunnels, and overlaps downloads with cache writes. It checks all required chunks before modifying game files.
 Split routing · Downloads follow your selected route by default. If sign-in works through a proxy but downloads are slow, try Direct connection for game chunks only in Network settings. Sign-in and manifests keep their existing route. Steam download servers can see your direct IP. Clear the checkbox if that route fails.
-For ARK-1109, check StateFlags. For 1558, keep downloads paused, exit Steam and the game completely and rescan in online mode. Back up saves before confirming. Never edit the installation record. If still blocked, follow the prompt in Steam.
+ARK-1109 · 54 or 566 · Steam reports missing files and a lock. 566 also indicates a paused task. Back up saves, check free space, then right-click ARK in Steam → Properties → Installed Files → Verify integrity of game files. Wait for repairs and rescan. Leave StateFlags intact.
+
+ARK-1109 · 1044 or 1046 · Pause the ARK update in Steam and wait for disk activity to finish. For 1556 or 1558 in independent mode, keep the update paused and exit Steam completely. Let Steam finish if files have already been staged.
+
+ARK-1002 or ARK-4001 · If ArkAscended.exe is missing or an original file fails verification, open Check installation. Check free space and quarantine history, then verify files in Steam. This can start a download. Avoid replacing the executable.
+
+Sign-in timeout or NET_ACCESS · Check mobile approval, network or firewall rules as indicated. You can sign in to desktop Steam and switch to client mode. A successful network test cannot guarantee sign-in.
+
+Slow client downloads · Outstanding chunks count requests submitted to Steam and awaiting verification. Check Steam region and bandwidth settings. During downloads you can cancel, wait for the task to stop, switch to independent mode and exit Steam. Never interrupt writes.
 The assistant tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
 
 The assistant leaves 2 GiB of available RAM for the system and budgets a quarter of the remainder for temporary blocks, allocated on demand. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
