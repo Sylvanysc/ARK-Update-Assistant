@@ -27,6 +27,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     languageMode: mode,
     language: resolveLanguage(mode, locale),
     version,
+    revision:2,
     diagnostic: null,
     phase: 'scan',
     mode: 'client',
@@ -178,6 +179,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     preview = null;
     s.history = null;
     s.alert = '';
+    delete s.reconcile;
     delete s.failedFile;
     delete s.localSource;
     s.prep = {libraries:0,skipped:0};
@@ -199,7 +201,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     // The folder selection is display-only. update() always rechecks live processes.
     if (!reuseStatus || typeof s.steam.steam !== 'boolean') s.steam = L.client();
     try {
-      g = L.locate({selected,report:s.prep});
+      g = L.locate({selected,report:s.prep,repair:s.mode==='client'});
     } catch(e) {
       if (e.code === 'ARK-1004') s.choices = e.choices;
       throw e;
@@ -229,11 +231,13 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     L.installPath(g.root, true);
     s.gameRoot = g.root;
     if (s.mode==='client') {
-      online.eligible(g,false);
+      g.reconcile=[54,566].includes(g.flags) && g.emptyTransfer===true && !s.steam.game;
+      online.eligible(g,false,g.reconcile);
       const result=desktop.discover(g);
       if(result.current)return phase('current','本机 Steam 缓存与已安装版本一致。可切换独立下载在线核对。');
       g=result.g;
       plan=result.plan;
+      if(g.reconcile)s.reconcile={missing:plan.jobs.reduce((n,j)=>n+(j.restored?.length||0),0)};
       s.install.target=g.target;
       s.prep.target=s.prep.pending=s.prep.manifests=true;
       if(await showPlan()) phase('ready',s.recovery?'发现未完成的写入。确认后将核验缓存并恢复更新。':
@@ -278,7 +282,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       if (j && (j.plan.files.length || j.layout?.length))
         Object.assign(d, { counts: j.counts, files: j.plan.files.length + (j.layout?.length || 0) });
     }
-    s.totals.old = plan.jobs.reduce(
+    s.totals.old = (plan.audit||[]).reduce((n,f)=>n+f.size,0)+plan.jobs.reduce(
       (sum, j) => sum + j.plan.files.reduce((n, f) => n + f.oldSize, 0) +
         (j.layout || []).reduce((n,r)=>n+(r.from ? r.size : 0),0),
       0,
@@ -516,6 +520,10 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       E.validateSource(g, jobs, s.recovery);
       if (!s.recovery) phase('old', '在写入之前核对原文件，可能需要几分钟。');
       const next = counter('old');
+      if(plan.audit?.length){
+        phase('old','正在检查 Steam 标记异常的安装，核对未变更文件。');
+        await desktop.verifyUnchanged(g,plan,next,gate);
+      }
       if (!s.recovery) {
         await E.verifyOld(g, jobs, async (n, d, file) => {
           next(n, d, file);
@@ -609,12 +617,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     } catch (e) {
       const wasWrite = ['patch', 'verify', 'commit'].includes(s.phase);
       s.diagnostic = diagnostic(s.phase, e);
+      if(e.code==='ARK-4001' && e.failedFile) s.failedFile=e.failedFile;
       if(e.comparison&&s.phase==='metadata')s.comparison=e.comparison;
       if (!wasWrite && (e.code === 'INSTALL_REDIRECT' || s.phase === 'scan' && /^ARK-/.test(s.diagnostic.code) && s.diagnostic.code === e.code)) {
         phase('blocked', e.message);
         return;
       }
-      if(e.code==='ARK-4001' && e.failedFile) s.failedFile=e.failedFile;
       const reason = net.friendly(e, s.phase);
       phase('error', reason + (wasWrite ? ' 请勿启动游戏。重新检测并恢复，或使用 Steam 修复。' : ''));
     } finally {
@@ -628,6 +636,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       return;
     }
     const saving = ['choosing', 'copying'].includes(s.backup.status);
+    if(key==='confirm-backup'){
+      check(s.phase==='review' && ctx?.confirm && (s.authorized || s.mode==='client') &&
+        !s.noticeRequired && !saving && s.backup.status!=='verified','Confirmation unavailable');
+      const confirm=ctx.confirm;
+      void saveGame(false).then(()=>{
+        if(ctx?.confirm===confirm && !ctx.cancel && s.backup.status==='verified')confirm();
+      });
+      return;
+    }
     if (key === 'backup' || key === 'choose-folder') {
       check(g && !s.noticeRequired && !saving && (!s.busy || (s.phase === 'review' && ctx?.confirm)), 'Backup unavailable');
       void saveGame(key === 'choose-folder');

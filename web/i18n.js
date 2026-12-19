@@ -3,6 +3,9 @@
 // Chinese source strings are the stable keys for both the UI and the update engine.
 // Keep the engine's original diagnostic text intact for classification and retries.
 const english = Object.freeze({
+  "正在检查 Steam 标记异常的安装，核对未变更文件。": "Checking unchanged files in the installation flagged by Steam.",
+  "备份并确认更新": "Back up and confirm update",
+  "Steam 标记缺失，助手将核验所有内容库并补齐可恢复的文件。待补文件数": "Steam reports missing files. The assistant will verify every depot and restore eligible files. Files to restore",
   "Steam 已暂存部分游戏数据。请先腾出空间，让 Steam 完成当前任务。仅暂停不能解除锁定，请勿手动删除暂存文件。": "Steam has already staged game data. Free up space and let Steam finish this task. Pausing alone cannot clear this lock. Keep the staged files intact.",
   "Steam 已暂停任务，仍标记文件缺失并锁定安装。请先腾出空间，在 Steam 验证游戏文件。": "Steam paused the task but still reports missing files and a locked installation. Free up space and verify game files in Steam.",
   "Steam 标记文件缺失并锁定安装。请先检查磁盘空间，在 Steam 验证游戏文件。": "Steam reports missing files and a locked installation. Check free space and verify game files in Steam.",

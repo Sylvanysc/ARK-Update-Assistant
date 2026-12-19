@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　ARK: Survival Ascended on Steam · Windows x64
 
-**[Download v0.8.1 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.1/ARK-Update-Assistant-v0.8.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.8.1)
+**[Download v0.8.1 R2 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.1/ARK-Update-Assistant-v0.8.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.8.1)
 
 Why does Steam need so much free space for a small download? Even a small patch can require room to rebuild a large game archive. ARK Update Assistant reuses data already on disk, downloads missing chunks and writes them back to existing files in place.
 
@@ -13,12 +13,13 @@ In the demo below, the assistant downloads **1.70 GiB** and writes **188 GiB** i
 > [!WARNING]
 > **Back up your saves first.** The assistant patches files in place without a complete rollback copy. Interruptions may require a Steam repair or a fresh download. We tested simulated downloads, patches and recovery in v0.8.1. A complete live patch has yet to be tested end to end.
 
-## What’s new in v0.8.1
+## What’s new in v0.8.1 R2
 
 Finish any active update before extracting the new ZIP to a separate folder.
 
-- **Steam client downloads.** After a one-chunk probe, the assistant gradually increases the number of outstanding requests and saves up to four verified chunks at once. After 20 seconds without a valid chunk, check the Steam download region and bandwidth limit. Speed still depends on Steam, the connection and storage.
-- **Installation checks.** Separate messages explain missing files, locks and started updates. For `ARK-4001`, open **Check installation** to see the file name and repair instructions.
+- **Less waiting.** The first missing chunk starts the Steam request before the cache scan finishes. After the probe, the assistant can request more chunks while saving earlier results.
+- **Automatic checks for 54 and 566.** Client mode checks all depots when ARK is closed, Steam explicitly reports zero downloaded and staged bytes and the staging folder is empty. Missing files in changed depots that still belong to the target can be included in download and space estimates. Uncertain or damaged installations can still require Steam repair.
+- **Fewer steps.** In client mode, **Back up and confirm update** starts the update after backup verification. Cancelling the picker or failing a backup keeps the review open. The assistant skips rewriting same-size files matching the target hash when no other file needs their old data.
 - **Previous manifests.** Independent downloads can use an exact Steam cache match when a previous manifest is unavailable. The confirmation screen shows the source. The target still requires online verification.
 - **Independent sign-in.** Timeouts identify the QR request, phone approval, account sign-in or server connection. Only a transient error before displaying a QR code triggers one automatic retry.
 
@@ -48,8 +49,8 @@ Network settings → Direct → Allow HTTP fallback for chunks is off by default
 1. **Extract and run.** Download the ZIP above, extract it and run `ARK-Update-Assistant.exe`. No Node.js installation is required. Keep the console open. Read the safety notice in your default browser and scroll to the bottom. The app follows your Windows language by default. Use the top-right selector to switch.
 2. **Stay signed in to Steam.** Save progress in other games, close ARK and pause any ARK download. If Steam has already staged game files, let it finish that update.
 3. **Review the plan.** Use **Choose game folder** if necessary. Check the build and installed DLC, then click **Prepare update**. Switch to independent downloads for an online check if the local cache appears outdated.
-4. **Check space and back up.** Review the target build and recommended free space. Choose a folder outside the game directory, click **Back up now** and wait for verification. Skip only if you have a separate backup.
-5. **Confirm the update.** Select **Confirm update**. After verifying downloaded chunks, the assistant asks Steam to exit normally and rechecks the installation before writing. Keep the computer powered and the console open. Reopen Steam after **Update complete** appears.
+4. **Check space and back up.** Review the target build and recommended free space. Click **Back up and confirm update**. Choose a folder outside the game on first use. After verification, downloads start automatically. With a separate backup, you may skip and select **Confirm update**.
+5. **Wait for completion.** After verifying downloaded chunks, the assistant asks Steam to exit normally and rechecks the installation before writing. Keep the computer powered and the console open. Reopen Steam after **Update complete** appears.
 
 ![v0.7.2 example of the fallback workflow. Online mode skips the delta file check.](docs/guide-en-ready.png)
 
@@ -86,7 +87,7 @@ You can also close ARK and use **Back up saves** without signing in. Each backup
 | `ARK-3301 / 3302 / 3304 / 3306` | Check the Steam session, local manifests and Downloads. Try independent downloads if the client cannot supply required data. |
 | `ARK-3303 / 3305` | Check for changed records, staged files or a Steam client that has not exited. Rescan once Steam has stopped writing. |
 | `ARK-3307 / 3308` | For 3307, leave Steam closed and switch to independent downloads for repair data. For 3308, verify the installation in Steam because the recovery plan no longer matches. |
-| `ARK-1109` · 54 or 566 | Steam reports missing files and a lock. 566 also indicates a paused task. Back up saves, check free space, then right-click ARK in Steam → Properties → Installed Files → Verify integrity of game files. Wait for repairs and rescan. Leave StateFlags intact. |
+| `ARK-1109` · 54 or 566 | Close ARK and scan in client mode first. If still blocked, back up saves, check free space, then right-click ARK in Steam → Properties → Installed Files → Verify integrity of game files. Wait for repairs and rescan. Leave StateFlags intact. |
 | `ARK-1109` · 1044 or 1046 | Pause the ARK update in Steam and wait for disk activity to finish. For 1556 or 1558 in independent mode, keep the update paused and exit Steam completely. Let Steam finish if files have already been staged. |
 | `ARK-1002` or `ARK-4001` | If ArkAscended.exe is missing or an original file fails verification, open **Check installation**. Check free space and quarantine history, then verify files in Steam. This can start a download. Avoid replacing the executable. |
 | Sign-in timeout or `NET_ACCESS` | Check mobile approval, network or firewall rules as indicated. You can sign in to desktop Steam and switch to client mode. A successful network test cannot guarantee sign-in. |

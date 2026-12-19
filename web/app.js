@@ -473,7 +473,7 @@ function feedback(experience = false) {
   const info = actual?.diagnostic;
   const stage = tr(info?.stage || titles[actual?.phase] || '界面或启动');
   const code = info?.code || tr('无错误码');
-  const version = actual?.version ? actual.version : tr('未知');
+  const version = actual?.version ? actual.version + (actual.revision?' R'+actual.revision:'') : tr('未知');
   const count = n=>Number.isSafeInteger(n)?n:'—';
   const summary = sharing ? tr('助手版本')+'  '+version : [
     tr('助手版本')+'  '+version, tr('发生阶段')+'  '+stage, tr('错误代码')+'  '+code,
@@ -555,6 +555,7 @@ function showBackup(review) {
     reviewShown = true;
     if (!sim && actual.mode!=='legacy') {
       const {install,totals,recovery}=actual;
+      if(actual.reconcile)note(tr('Steam 标记缺失，助手将核验所有内容库并补齐可恢复的文件。待补文件数')+' '+actual.reconcile.missing);
       if(actual.localSource)note('旧版清单取自 Steam 本机缓存，目标清单已在线核对。');
       note([tr(recovery?'继续未完成的更新':actual.mode==='client'?'Steam 客户端下载':'在线规划'),install.build+' → '+install.target].join(' · '));
       note([tr('网络下载')+' '+bytes(totals.download),tr('建议预留空间')+' '+bytes(totals.needed)].join('  ·  '));
@@ -571,8 +572,9 @@ function showBackup(review) {
   const group = element('div', '', 'backupTools');
   const choose = button('选择文件夹', () => send('choose-folder'));
   choose.id = 'pickFolder';
-  const save = button(sim ? '模拟备份' : '立即备份', () => {
-    if (!sim) return send('backup');
+  const combined=review && !sim && actual.mode==='client';
+  const save = button(sim ? '模拟备份' : combined?'备份并确认更新':'立即备份', () => {
+    if (!sim) return send(combined?'confirm-backup':'backup');
     sim.backup.status = 'verified';
     paint(sim);
   });
@@ -615,6 +617,9 @@ function refreshBackup(s) {
     skip.disabled = lock || ok;
     skip.parentElement.hidden = ok;
     $('confirmUpdate').disabled = lock || (!ok && !skip.checked);
+    const auto=!sim && s.mode==='client';
+    $('confirmUpdate').hidden=auto && !ok && !skip.checked;
+    $('saveNow').hidden=auto && (ok || skip.checked);
     $('cancelReview').disabled = lock;
   }
   $('pickFolder').disabled = lock || !!sim || !!skip?.checked;
@@ -805,7 +810,7 @@ function paint(s) {
   const recent = s.trace?.at(-1);
   $('liveFile').hidden = !recent || recent.phase !== p;
   $('liveFile').textContent = recent?.file || '';
-  text('brandVersion', actual?.version ? 'v' + actual.version : '');
+  text('brandVersion', actual?.version ? 'v' + actual.version + (actual.revision?' R'+actual.revision:'') : '');
   text('appVersion', 'ARK Update Assistant · ' + (actual?.version || ''));
   $('feedback').disabled = !!sim;
   $('network').disabled = !!sim || s.busy;
@@ -907,6 +912,8 @@ function paint(s) {
     if(code==='ARK-4001' || code==='ARK-1002' && s.prep?.missingExe ||
       code==='ARK-1109' && ((g?.flags&48)===48 || (g?.flags&128)))
       bind('alt','如何检查安装',()=>repairHelp(s));
+    else if(s.mode==='client' && ['ARK-3301','ARK-3302','ARK-3304','ARK-3306','ARK-3307'].includes(code))
+      bind('alt','备用 · 独立下载',()=>send('scan-online'));
     else if(code==='ARK-3207' && s.mode==='online')bind('alt','备用方案 · Steam 预下载',()=>send('scan-legacy'));
     else if(s.mode!=='client' && ['TIMEOUT','ETIMEDOUT','NET_ACCESS','TLS'].includes(code))bind('alt','切回 Steam 客户端',()=>send('scan-client'));
     else bind('alt', 'Steam 下载页 ↗', () => send('steam'));

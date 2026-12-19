@@ -42,7 +42,7 @@ function prepare(g,plan,recover){
       addDownload(j,f.ops.find(o=>o.sha===hash),f.filename,totals);
     }
   }
-  if(g.missingExe&&!foundExe&&!jobs.some(j=>j.missing.some(f=>/ArkAscended\.exe$/i.test(f.filename))))throw conflict();
+  if(g.missingExe&&!foundExe&&!jobs.some(j=>j.restored?.some(n=>/^ShooterGame[\\/]Binaries[\\/]Win64[\\/]ArkAscended\.exe$/i.test(n)))&&!jobs.some(j=>j.missing.some(f=>/ArkAscended\.exe$/i.test(f.filename))))throw conflict();
 }
 async function rebuild(g,jobs,gate){
   const E=require('./engine');

@@ -338,7 +338,8 @@ async function captureDialog(dialog, path) {
     await page.getByText('备用 · 独立下载',{exact:true}).waitFor();
     c.state.totals={download:1024,needed:2048};
     c.state.phase='review';
-    await page.locator('#confirmUpdate').waitFor();
+    await page.locator('#saveNow').waitFor();
+    assert.match(await page.locator('#saveNow').innerText(),/备份并确认更新/);
     assert.match(await page.locator('#content').innerText(),/完成后会请求退出 Steam/);
     assert(await page.locator('#confirmUpdate').isDisabled());
     await page.locator('#skipBackup').check();

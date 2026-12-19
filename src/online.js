@@ -7,7 +7,7 @@ const E = require('./engine');
 const net = require('./connection');
 const {publicPlan} = require('./manifest-check');
 
-function eligible(g, steamRunning=false) {
+function eligible(g, steamRunning=false, inspectLocked=false) {
   check(g.branch === 'public', '在线规划仅支持 Steam 公开分支。','ARK-1105');
   const flags=g.flags;
   check(Number.isSafeInteger(flags) && flags>0 && flags<=0xffffffff && (flags&4) &&
@@ -15,7 +15,8 @@ function eligible(g, steamRunning=false) {
     'Steam 未确认游戏安装完整，请在客户端检查安装或验证文件。','ARK-1109');
   // The same lock bit appears during startup and when Steam needs to repair files.
   // Do not treat a paused repair as an untouched, paused update.
-  if ((flags & 48) === 48) check(false, flags&512
+  const inspect=inspectLocked && !steamRunning && (flags===54 || flags===566) && g.emptyTransfer===true;
+  if (!inspect && (flags & 48) === 48) check(false, flags&512
     ? 'Steam 已暂停任务，仍标记文件缺失并锁定安装。请先腾出空间，在 Steam 验证游戏文件。'
     : 'Steam 标记文件缺失并锁定安装。请先检查磁盘空间，在 Steam 验证游戏文件。','ARK-1109');
   if((flags===1044 || flags===1046 || flags===1558) && g.stagedBytes>0)
@@ -29,7 +30,7 @@ function eligible(g, steamRunning=false) {
     check(flags!==1556 || g.emptyTransfer===true,
       '无法确认 Steam 尚未下载或暂存数据。请在 Steam 下载页检查进度，已有进度时请由 Steam 完成更新。','ARK-1109');
   } else {
-    check(!(flags&16),'Steam 标记游戏数据已锁定，请在客户端检查安装状态。','ARK-1109');
+    check(inspect || !(flags&16),'Steam 标记游戏数据已锁定，请在客户端检查安装状态。','ARK-1109');
   }
   check(!(flags & (131072|262144|2097152|4194304)) &&
     (!(flags & (524288|1048576)) || (flags&512)),

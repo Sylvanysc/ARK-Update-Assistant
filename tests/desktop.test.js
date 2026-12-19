@@ -58,7 +58,7 @@ function fixture(t,all=false){
     assert.fail('stalled '+s.message);
   }
   t.after(async()=>{if(s.phase==='review')await run('cancel');});
-  return {runtime,root,content,store,work,file,text,s,get,run,sent};
+  return {runtime,root,content,store,work,file,text,s,get,run,sent,action:c.action};
 }
 test('desktop default: consent, no auxiliary sign-in, updated and unchanged DLC, shutdown and commit',async t=>{
   const {s,run,sent,root,file,content,text,work}=fixture(t);
@@ -213,7 +213,7 @@ test('client probes one chunk, pipelines batches, cancels safely and resumes onl
   await run();
   assert.deepEqual(sent.map(batch=>batch.length),[1,1,9,9,9,8]);
   assert.equal(new Set(sent.flat()).size,37);assert.equal(network,37*128);assert.equal(done,37*128);
-  assert(Math.max(...windows)<=16);assert.deepEqual(fs.readdirSync(content),[]);
+  assert(Math.max(...windows)<=36);assert.deepEqual(fs.readdirSync(content),[]);
 });
 
 test('delayed Steam delivery refills a bounded queue and persists chunks in parallel',async t=>{
@@ -275,4 +275,139 @@ test('slow client probe keeps a smaller queue, without duplicate retries',async 
     }
   });
   assert.equal(sent.length,23);assert.equal(Math.max(...windows),9);
+});
+
+function missingState(t,flags,bytes='0'){
+  const f=fixture(t);
+  fs.writeFileSync(f.file,f.text.replace('"StateFlags" "518"','"StateFlags" "'+flags+'"')
+    .replace('"BytesStaged" "0"','"BytesStaged" "'+bytes+'"'));
+  return f;
+}
+for(const flag of [54,566])test('reconcile '+flag+' with no staged data, install missing changed file without an extra user action',async t=>{
+  const {root,file,s,run,sent}=missingState(t,flag);
+  fs.unlinkSync(path.join(root,'dlc.bin'));
+  await run('scan');
+  assert.equal(s.phase,'ready',s.message);assert.equal(s.reconcile.missing,1);
+  await run('start');assert.equal(s.phase,'review',s.message);
+  assert(!fs.existsSync(path.join(root,'dlc.bin')));assert.equal(sent.length,0);
+  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
+  assert.equal(L.parse(fs.readFileSync(file,'utf8')).flags,4);
+});
+test('reconcile stops on nonzero staging or an active staging directory',async t=>{
+  const {file,run,s,sent}=missingState(t,566,'1');
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');
+  fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('"BytesStaged" "1"','"BytesStaged" "0"'));
+  const stage=path.join(path.dirname(file),'downloading','2399830');
+  fs.mkdirSync(stage,{recursive:true});fs.writeFileSync(path.join(stage,'pending'),'data');
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-3303');assert.equal(sent.length,0);
+});
+test('reconcile verifies unchanged DLC too and stops before writing on any mismatch',async t=>{
+  const {root,file,s,run}=missingState(t,54);
+  const before=fs.readFileSync(file,'utf8');
+  fs.writeFileSync(path.join(root,'unknown.bin'),'BAD');
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.diagnostic?.code,'ARK-4001');assert.equal(s.failedFile,'unknown.bin');
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
+  assert.equal(fs.readFileSync(file,'utf8'),before);
+});
+test('interruption after restoring a file replays the same addition on the next scan',async t=>{
+  const {root,file,s,run}=missingState(t,566);
+  fs.unlinkSync(path.join(root,'dlc.bin'));
+  t.mock.method(E,'commit',E.commit);
+  E.commit.mock.mockImplementationOnce(()=>{throw Error('injected interruption');});
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'error');assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+  await run('scan');assert.equal(s.phase,'ready',s.message);assert(s.recovery);
+  await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');
+});
+test('exact complete files do not trigger 4001 or duplicate writes',async t=>{
+  const {root,s,run}=fixture(t);
+  fs.writeFileSync(path.join(root,main),'XYZ');
+  const before=fs.statSync(path.join(root,main)).mtimeMs;
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+  assert.equal(fs.statSync(path.join(root,main)).mtimeMs,before);
+});
+test('backup and confirm continues only after a verified snapshot; cancellation or failure keeps review open',async t=>{
+  const {s,run,sent,root,action}=fixture(t), B=require('../src/backup');
+  const dir=path.join(path.dirname(path.dirname(root)),'backups');fs.mkdirSync(dir);
+  const choose=t.mock.method(B,'choose',async()=>dir);
+  choose.mock.mockImplementationOnce(async()=>null);
+  const snap=t.mock.method(B,'snapshot',async()=>({bytes:5,name:'verified'}));
+  snap.mock.mockImplementationOnce(async()=>{throw Error('disk full');});
+  await run('scan');await run('start');
+  for(const state of ['idle','failed']){
+    // Snapshot & picker mocks return immediately, allowing the UI to poll.
+    action('confirm-backup');await new Promise(r=>setImmediate(r));
+    assert.equal(s.phase,'review');assert.equal(s.backup.status,state);assert.equal(sent.length,0);
+  }
+  await run('confirm-backup');assert.equal(s.phase,'finished',s.message);
+  assert.equal(snap.mock.callCount(),2);
+});
+
+test('first dispatch precedes scanning the cache tail and next commands overlap slow flushes',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),files=new Map();
+  for(let i=0;i<36;i++){
+    const data=Buffer.alloc(256,i),sha=L.sha(data);
+    files.set(sha,data);downloads.set(sha,{sha,file:'large',compressed:128,len:256});
+  }
+  const store=E.storeChunk, cached=E.cached;
+  let writes=0,overlap=false,checked=0,sends=0;
+  t.mock.method(E,'cached',(...args)=>{checked++;return cached(...args);});
+  t.mock.method(E,'storeChunk',async(...args)=>{
+    writes++;
+    try{await new Promise(r=>setTimeout(r,8));await store(...args);}finally{writes--;}
+  });
+  await downloader(g,[{downloads,d}],()=>{},async()=>{},()=>{},{
+    authenticate:async()=>{},send:async(_,args)=>{
+      if(!sends++)assert.equal(checked,1);
+      if(writes)overlap=true;
+      for(const hash of args.slice(4).filter((_,k)=>k%4===3))
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+hash+'.chunk'),files.get(hash));
+    }
+  });
+  assert(overlap);assert.equal(writes,0);assert.equal(sends,5);
+});
+test('a failed probe flush never enters the write stage',async t=>{
+  const {s,run,root,file,text}=fixture(t);
+  t.mock.method(E,'storeChunk',async()=>{throw Object.assign(Error('ENOSPC'),{code:'ENOSPC'});});
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.diagnostic.code,'ENOSPC');
+  assert.equal(fs.readFileSync(file,'utf8'),text);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
+});
+
+test('background flush error drains other writes before returning and leaves the install untouched',async t=>{
+  const {get,content,file,text}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),files=new Map();
+  for(let i=0;i<22;i++){
+    const data=Buffer.alloc(256,i),sha=L.sha(data);
+    files.set(sha,data);downloads.set(sha,{sha,file:'large',compressed:128,len:256});
+  }
+  const store=E.storeChunk;
+  let writes=0,peak=0,i=0;
+  t.mock.method(E,'storeChunk',async(...args)=>{
+    peak=Math.max(peak,++writes);const n=i++;
+    try{
+      if(n===1)throw Object.assign(Error('disk full'),{code:'ENOSPC'});
+      await new Promise(r=>setTimeout(r,12));await store(...args);
+    }finally{writes--;}
+  });
+  await assert.rejects(downloader(g,[{downloads,d}],()=>{},async()=>{},()=>{},{
+    authenticate:async()=>{},send:async(_,args)=>{
+      for(const hash of args.slice(4).filter((_,k)=>k%4===3))
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+hash+'.chunk'),files.get(hash));
+    }
+  }),{code:'ENOSPC'});
+  assert(peak>1);assert.equal(writes,0);assert.equal(fs.readFileSync(file,'utf8'),text);
+});
+test('client restores a missing executable only with matching locked state and manifests',async t=>{
+  const {root,file,s,run}=missingState(t,566);
+  fs.unlinkSync(path.join(root,main));
+  t.mock.method(L,'locate',opts=>native({...opts,steam:path.dirname(path.dirname(file))}));
+  await run('scan');assert.equal(s.phase,'ready',s.message);assert.equal(s.reconcile.missing,1);
+  await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
 });

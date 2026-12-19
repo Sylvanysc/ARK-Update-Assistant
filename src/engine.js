@@ -184,7 +184,7 @@ function checkRecovery(g) {
 }
 function identityOf({jobs,witnesses}) {
   return JSON.stringify(layoutOps.manifestChecks(jobs,witnesses)
-    .map(j=>[j.d.id,j.d.old,j.d.target,j.sourceHash,j.targetHash]));
+    .map(j=>[j.d.id,j.d.old,j.d.target,j.sourceHash,j.targetHash,...(j.restored?.length?[j.restored]:[])]));
 }
 // Accounting never authorizes a write. Recovery still validates the plan,
 // authenticates manifests and checks all final hashes before commit.
@@ -257,8 +257,17 @@ async function verifyOld(g, jobs, step) {
   for (const j of jobs)
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
-      if ((await digest(p, (n) => step?.(n, j.d, f.filename))) !== f.previous)
-        throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
+      const actual=await digest(p, (n) => step?.(n, j.d, f.filename));
+      f.complete=false;
+      if(actual===f.previous)continue;
+      // A partial Steam update may have installed a whole target file already.
+      // Only skip an exact target when no other operation needs its old bytes.
+      if(actual===f.expected && f.size===f.oldSize && !j.plan.files.some(other=>
+        other!==f && other.ops.some(o=>o.src?.file.toLowerCase()===f.filename.toLowerCase()))){
+        f.complete=true;
+        continue;
+      }
+      throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
           {code:'ARK-4001',failedFile:path.win32.basename(f.filename)});
     }
 }
@@ -461,8 +470,13 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
         last = Date.now();
       }
     }
+    const complete = new Set(j.plan.files.filter(f=>f.complete).map(f=>f.filename.toLowerCase()));
     for (const s of steps) {
       const o = s.op;
+      if(complete.has(o.file)){
+        if(!s.stash)step(o.len,j.d,o.file);
+        continue;
+      }
       if (s.stash) {
         const b = await readAt(await get(o.src.file), o.src.offset, o.len);
         if (b.length === o.len && sha(b) === o.sha) {

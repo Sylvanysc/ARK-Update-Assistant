@@ -1,23 +1,23 @@
-## ARK 更新助手 v0.8.1 · Windows x64
+## ARK 更新助手 v0.8.1 R2 · Windows x64
 
-**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.1/ARK-Update-Assistant-v0.8.1-win-x64.zip)** · [中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1/README.en.md)
+**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.1/ARK-Update-Assistant-v0.8.1-win-x64.zip)** · [中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1-r2/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1-r2/README.en.md)
 
-- **客户端下载**　保留单块试下载。收到有效数据后逐步增加等待返回的块数，同时保存最多四个已校验的数据块。连续 20 秒没有收到有效块时，面板提示检查 Steam 限速和下载地区。实际速度取决于 Steam、网络和磁盘。
-- **安装检查**　区分缺文件、锁定和更新已启动。遇到 `ARK-4001` 时，点「如何检查安装」查看校验失败的文件名和修复步骤。
-- **旧版清单**　独立下载遇到部分旧清单不可用的情况时，尝试匹配本机 Steam 缓存。确认更新前会显示来源，目标清单仍须在线核对。
-- **独立登录**　区分获取二维码、等待手机确认、账号登录和连接登录服务器超时。仅在二维码尚未显示且遇到短暂连接故障时自动重试一次。
+- **减少下载等待**　发现首个缺块就开始请求。试下载通过后，Steam 可以在助手保存上一批数据时接收新请求。
+- **自动核实 54 和 566**　客户端模式下，如果已退出游戏、下载和暂存计数明确为零且暂存目录为空，助手会检查各内容库。发生变更的内容库中，目标清单仍要求的缺失文件可自动纳入下载和空间预算。安装状态不明或文件校验失败时仍需 Steam 修复。
+- **减少重复操作**　客户端模式选择「备份并确认更新」，校验通过即开始更新。取消选目录或备份失败都会留在确认页。已符合目标哈希、大小未变且没有其他文件依赖旧数据的文件会跳过重复写入。
 
-请先完成正在进行的更新，再把 ZIP 解压到新目录。更新前请备份存档。遇到 StateFlags 54 或 566 时请先在 Steam 验证文件。不要手动修改安装记录。
+**修订记录**　当前默认 ZIP 为 R2，界面显示 v0.8.1 R2。请先结束旧任务，解压到新目录。临时自签名，请核对 SHA256SUMS.txt。已完成模拟更新和中断恢复测试，未实测完整线上补丁，不能保证公网提速。
 
-本版已测试模拟下载、写入、恢复和双语界面，未实测完整线上补丁或玩家线路的下载提速。使用临时自签名，Windows 可能提示未知发布者。请核对 SHA256SUMS.txt，无需安装证书或降低安全设置。
+[修订源码 ZIP](https://github.com/Sylvanysc/ARK-Update-Assistant/archive/refs/tags/v0.8.1-r2.zip) · [查看修订差异](https://github.com/Sylvanysc/ARK-Update-Assistant/compare/v0.8.1...v0.8.1-r2) · [首版说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1/docs/RELEASE.md)
+
+保留原标签以供核对。GitHub 自动生成的 Source code 对应首版。带 R1 的附件用于存档，原 ZIP 的 SHA-256 为 `79804c66b8e53d168f0939dfb02caf40013fad046f3520bbea009fd0f3928d8a`。
 
 ## English
 
-- **Steam client downloads.** After a one-chunk probe, the assistant gradually increases the number of outstanding requests and saves up to four verified chunks at once. After 20 seconds without a valid chunk, check the Steam download region and bandwidth limit. Speed still depends on Steam, the connection and storage.
-- **Installation checks.** Separate messages explain missing files, locks and started updates. For `ARK-4001`, open **Check installation** to see the file name and repair instructions.
-- **Previous manifests.** Independent downloads can use an exact Steam cache match when a previous manifest is unavailable. The confirmation screen shows the source. The target still requires online verification.
-- **Independent sign-in.** Timeouts identify the QR request, phone approval, account sign-in or server connection. Only a transient error before displaying a QR code triggers one automatic retry.
+- **Less waiting.** The first missing chunk starts the Steam request before the cache scan finishes. After the probe, the assistant can request more chunks while saving earlier results.
+- **Automatic checks for 54 and 566.** Client mode checks all depots when ARK is closed, Steam explicitly reports zero downloaded and staged bytes and the staging folder is empty. Missing files in changed depots that still belong to the target can be included in download and space estimates. Uncertain or damaged installations can still require Steam repair.
+- **Fewer steps.** In client mode, **Back up and confirm update** starts the update after backup verification. Cancelling the picker or failing a backup keeps the review open. The assistant skips rewriting same-size files matching the target hash when no other file needs their old data.
 
-Finish active tasks before extracting the ZIP into a new folder. Back up saves before updating. For StateFlags 54 or 566, verify files in Steam and leave the installation record intact.
+The default package is now **v0.8.1 R2**. Finish active tasks before extracting to a new folder. This build uses a temporary self-signed certificate. Check SHA256SUMS.txt. Simulated patches and recovery passed. A full live patch and real-world throughput remain unverified.
 
-Testing covered simulated downloads, writes, recovery and the bilingual UI. A full live patch and real-world speed improvements remain unverified. This build uses a temporary self-signed certificate, so Windows may show an unknown publisher. Check SHA256SUMS.txt. Do not install the certificate or disable Windows protections.
+Use the [R2 source archive](https://github.com/Sylvanysc/ARK-Update-Assistant/archive/refs/tags/v0.8.1-r2.zip) for this revision. The original tag, automatic Source code links and R1 assets preserve the first build.

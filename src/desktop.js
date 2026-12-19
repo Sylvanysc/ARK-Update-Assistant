@@ -57,6 +57,56 @@ function snapshot(g,plan){
   if(build!==g.target || changed.length!==plan.jobs.length ||
     !plan.jobs.every(j=>changed.some(d=>d.id===j.d.id&&d.target===j.d.target)))throw problem(3303);
 }
+// A locked+missing flag alone does not identify a damaged file. For an
+// untouched transfer, reconcile against all installed Steam manifests. Missing
+// files that still belong to a changed depot become ordinary verified additions.
+// Resume replays only the selected manifest names, never paths from the journal.
+function repairSelection(g){
+  const marker=path.join(g.work,'started.json');
+  if(!fs.existsSync(marker))return null;
+  try{
+    if(L.plain(marker).size>16*1024**2)throw problem(3308);
+    const rows=JSON.parse(fs.readFileSync(marker,'utf8'));
+    return new Map(rows.filter(r=>Array.isArray(r[5])).map(r=>[r[0],new Set(r[5])]));
+  }catch{throw problem(3308);}
+}
+function repairJob(g,d,prev,dest,selection,audit){
+  const old=prev.files.filter(f=>!(f.flags&64));
+  const current=new Map(dest.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,f]));
+  const restored=[];
+  for(const f of old){
+    const next=current.get(f.filename);
+    if(!next)continue;
+    const file=L.confined(g.root,f.filename);
+    if(selection ? selection.get(d.id)?.has(f.filename) : !fs.lstatSync(file,{throwIfNoEntry:false})){
+      restored.push(f.filename);
+    }else if(f.size===next.size && f.sha_content===next.sha_content){
+      audit.push({name:f.filename,hash:f.sha_content,size:f.size,d});
+    }
+  }
+  const added=new Set(restored);
+  const job=E.makeJob(d,{...prev,files:prev.files.filter(f=>!added.has(f.filename))},dest);
+  // Never turn a missing file into a rename or a deletion.
+  const additions=new Set(job.layout.filter(r=>r.kind==='added').map(r=>r.to));
+  if(restored.some(n=>!additions.has(n)))throw problem(3308);
+  job.restored=restored;
+  job.sourceHash=P.fingerprint(prev);
+  return job;
+}
+function inspectFile(g,f){
+  const file=L.confined(g.root,f.name);
+  if(!fs.lstatSync(file,{throwIfNoEntry:false}) || L.installPath(file).size!==f.size || !/^[a-f0-9]{40}$/.test(f.hash))
+    throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),{code:'ARK-4001',failedFile:path.win32.basename(f.name)});
+  return file;
+}
+async function verifyUnchanged(g,plan,step,gate){
+  for(const f of plan.audit){
+    await gate();
+    const actual=await E.digest(inspectFile(g,f),async n=>{step(n,f.d,f.name);await gate();});
+    if(actual!==f.hash)throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
+      {code:'ARK-4001',failedFile:path.win32.basename(f.name)});
+  }
+}
 function discover(g){
   const {build,changed}=module.exports.targets(g);
   if(BigInt(build)<BigInt(g.build) || (g.pending && g.target!==g.build && g.target!==build))throw problem(3301);
@@ -66,28 +116,37 @@ function discover(g){
   if(!changed.length || build===g.build)throw problem(3301);
   if(!g.emptyTransfer)throw problem(3303);
   stable(g);
+  const audit=[],selection=g.reconcile?repairSelection(next):null;
   const jobs=changed.map(d=>{
     const prev=load(g,d.id,d.old), dest=load(g,d.id,d.target);
     if(prev.files.reduce((n,f)=>n+((f.flags&64)?0:f.size),0)!==d.size ||
        !dest.files.some(f=>!(f.flags&64)&&f.size>0))throw problem(3301);
     const marker='depot_'+d.id+'_'+d.old+'_'+d.target+'.delta';
     if(fs.existsSync(path.join(g.apps,'downloading',marker)))d.marker=marker;
-    return E.makeJob(d,prev,dest);
+    return g.reconcile ? repairJob(g,d,prev,dest,selection,audit) : E.makeJob(d,prev,dest);
   });
   const witnesses=[];
-  if(jobs.some(j=>j.layout.length)){
+  if(g.reconcile || jobs.some(j=>j.layout.length)){
     for(const d of g.depots)if(!jobs.some(j=>j.d.id===d.id)){
       const m=load(g,d.id,d.old);
+      if(g.reconcile){
+        const files=m.files.filter(f=>!(f.flags&64));
+        if(files.reduce((n,f)=>n+f.size,0)!==d.size)throw problem(3301);
+        for(const f of files)audit.push({name:f.filename,hash:f.sha_content,size:f.size,d});
+      }
       witnesses.push({d:{...d,target:d.old},targetHash:P.fingerprint(m),
         ownership:m.files.filter(f=>!(f.flags&64)).map(f=>f.filename.toLowerCase())});
     }
   }
   E.validatePlan(next,jobs,witnesses);
+  for(const f of audit)inspectFile(next,f);
+  if(g.missingExe && !g.interrupted && !jobs.some(j=>j.restored?.some(n=>/^ShooterGame[\\/]Binaries[\\/]Win64[\\/]ArkAscended\.exe$/i.test(n))))
+    throw problem(3308);
   const totals=E.summarize(jobs);
   if(!totals.verify&&!jobs.some(j=>j.layout.length))throw problem(3301);
   for(const {d} of jobs)if(d.marker&&!fs.existsSync(path.join(next.work,'steam-backup',d.marker)))
     totals.reserve+=L.plain(path.join(g.apps,'downloading',d.marker)).size;
-  return {g:next,plan:{jobs,witnesses,totals}};
+  return {g:next,plan:{jobs,witnesses,totals,audit}};
 }
 const clientExe=g=>path.join(g.steam,'steam.exe');
 async function authenticateBinary(g){
@@ -142,13 +201,21 @@ async function download(g,jobs,step,gate,show,options={}){
   let started=false,checked=0;
   for(const j of jobs){
     L.folder(path.join(g.work,String(j.d.id)));
-    const pending=[],active=new Map();
-    for(const op of j.downloads.values()){
-      if(++checked%64===0){await delay(0);await gate();}
-      if(E.cached(g,j,op)){step(op.compressed,j.d,op.file,0);continue;}
-      check(/^[0-9a-f]{40}$/.test(op.sha)&&Number.isSafeInteger(j.d.id),'Invalid chunk');
-      const file=path.join(dir,L.APP+'_'+j.d.id+'_'+op.sha+'.chunk');
-      pending.push({op,file,existing:fs.existsSync(file),attempts:0});
+    // Stream the cache scan so the first missing block starts the network
+    // immediately. Never allocate one outstanding request per manifest chunk.
+    const pending=j.downloads.values(),active=new Map(),writes=new Set();
+    let exhausted=false,writeFailure;
+    async function persist(row,data,st){
+      const {file,op}=row;
+      await E.storeChunk(E.cacheFile(g,j,op),data);
+      if(!row.existing && row.attempts){
+        try{
+          const current=L.plain(file);
+          if(current.ino===st.ino&&current.mtimeMs===st.mtimeMs&&current.size===st.size)
+            fs.unlinkSync(file);
+        }catch{/* A retained Steam copy is harmless. */}
+      }
+      step(op.compressed,j.d,op.file,row.attempts?op.compressed:0);
     }
     async function collect(row){
       const {file,op}=row;
@@ -161,82 +228,103 @@ async function download(g,jobs,step,gate,show,options={}){
         data=fs.readFileSync(file);
       }catch(e){if(['EBUSY','EACCES','EPERM','ENOENT'].includes(e.code))return false;throw e;}
       if(data.length!==op.len || L.sha(data)!==op.sha)return false;
-      await E.storeChunk(E.cacheFile(g,j,op),data);
-      if(!row.existing && row.attempts){
-        try{
-          const current=L.plain(file);
-          if(current.ino===st.ino&&current.mtimeMs===st.mtimeMs&&current.size===st.size)
-            fs.unlinkSync(file);
-        }catch{/* A retained Steam copy is harmless. */}
+      // Keep the first probe synchronous. Later disk flushes overlap Steam
+      // requests. Backpressure is local to this task and errors drain below.
+      if(!probed)await persist(row,data,st);
+      else {
+        const write=persist(row,data,st).catch(e=>{writeFailure??=e;}).finally(()=>writes.delete(write));
+        writes.add(write);
       }
-      step(op.compressed,j.d,op.file,row.attempts?op.compressed:0);
       return true;
     }
     // A client can accept the command and still return no file. Probe each
     // depot first and retry stalled rows before dispatching more work.
     // Steam controls the transport. Keep its queue fed without spawning
     // parallel Steam processes or issuing a large backlog on a slow route.
-    let cursor=0,probed=false,window=18,delivered=0,poll=40;
+    let probed=false,window=18,delivered=0,poll=40;
     const retry=[];
-    while(cursor<pending.length||active.size||retry.length){
-      await gate();
-      const rows=[...active.values()];
-      let completed=0,stalled=false,slow=false;
-      for(let i=0;i<rows.length;i+=4){
-        // Flush up to four verified cache files at once. Drain the group
-        // before throwing so a cancelled task cannot leak writes into a retry.
-        const group=rows.slice(i,i+4);
-        const results=await Promise.allSettled(group.map(collect));
-        for(const [k,result] of results.entries()){
-          const row=group[k];
-          if(result.status==='rejected')throw result.reason;
-          if(result.value){
-            if(now()-row.sent>10000)slow=true;
-            active.delete(row.file);probed=true;completed++;
-          }else if(now()-row.sent>45000){
-            if(row.attempts>=3)throw problem(3304);
-            active.delete(row.file);retry.push(row);stalled=true;
-          }
-        }
+    try{
+      while(!exhausted||active.size||retry.length){
         await gate();
-      }
-      delivered+=completed;
-      if(stalled || slow){
-        window=9;delivered=0;
-      }else if(delivered>=window && window<36){
-        window+=9;delivered=0;
-      }
-      if(completed||stalled){poll=40;show(active.size);}
-      if((retry.length||cursor<pending.length)&&active.size<=(probed?Math.max(4,window-9):0)){
-        const batch=[],capacity=probed?Math.min(9,window-active.size):1;
-        while((retry.length||cursor<pending.length)&&batch.length<capacity){
-          const row=retry.pop()||pending[cursor++];
-          if(cursor%64===0)await gate();
-          if(await collect(row))continue;
-          if(row.existing)throw problem(3304);
-          batch.push(row);
+        if(writes.size>=4)await Promise.race(writes);
+        if(writeFailure)throw writeFailure;
+        const rows=[...active.values()];
+        let completed=0,stalled=false,slow=false;
+        for(let i=0;i<rows.length;){
+          if(writes.size>=4)break;
+          const group=rows.slice(i,i+4-writes.size);
+          i+=group.length;
+          const results=await Promise.allSettled(group.map(collect));
+          for(const [k,result] of results.entries()){
+            const row=group[k];
+            if(result.status==='rejected')throw result.reason;
+            if(result.value){
+              if(now()-row.sent>10000)slow=true;
+              active.delete(row.file);probed=true;completed++;
+            }else if(now()-row.sent>45000){
+              if(row.attempts>=3)throw problem(3304);
+              active.delete(row.file);retry.push(row);stalled=true;
+            }
+          }
+          await gate();
+          if(writeFailure)throw writeFailure;
         }
-        if(!batch.length)continue;
-        if(!started){
-          const client=L.client();
-          if(!client.active||client.game)throw problem(3302);
-          await authenticate(g);started=true;
+        delivered+=completed;
+        if(stalled || slow){
+          window=9;delivered=0;
+        }else if(delivered>=window && window<36){
+          window+=9;delivered=0;
         }
-        await gate();stable(g);
-        const disk=fs.statfsSync(path.dirname(dir));
-        check(disk.bavail*disk.bsize>512*1024**2,'Steam 缓存盘空间不足。','ARK-2001');
-        for(const row of batch){row.sent=now();row.attempts++;active.set(row.file,row);}
-        show(active.size);
-        await send(g,command(g,j.d,batch.map(row=>row.op)));
-      }else if(active.size){
-        await sleep(poll);
-        poll=Math.min(180,poll+20);
+        if(completed||stalled){poll=40;show(active.size);}
+        if((retry.length||!exhausted)&&active.size<=(probed?Math.max(4,window-9):0)){
+          const batch=[],capacity=probed?Math.min(9,window-active.size):1;
+          while((retry.length||!exhausted)&&batch.length<capacity){
+            let row=retry.pop();
+            if(!row){
+              const item=pending.next();
+              if(item.done){exhausted=true;break;}
+              const op=item.value;
+              if(++checked%32===0){await delay(0);await gate();}
+              if(E.cached(g,j,op)){step(op.compressed,j.d,op.file,0);continue;}
+              check(/^[0-9a-f]{40}$/.test(op.sha)&&Number.isSafeInteger(j.d.id),'Invalid chunk');
+              const file=path.join(dir,L.APP+'_'+j.d.id+'_'+op.sha+'.chunk');
+              row={op,file,existing:fs.existsSync(file),attempts:0};
+            }
+            if(fs.existsSync(row.file)){
+              if(writes.size>=4)await Promise.race(writes);
+              if(writeFailure)throw writeFailure;
+              if(await collect(row))continue;
+              if(row.existing)throw problem(3304);
+            }
+            batch.push(row);
+          }
+          if(!batch.length)continue;
+          if(!started){
+            const client=L.client();
+            if(!client.active||client.game)throw problem(3302);
+            await authenticate(g);started=true;
+          }
+          await gate();if(writeFailure)throw writeFailure;
+          stable(g);
+          const disk=fs.statfsSync(path.dirname(dir));
+          check(disk.bavail*disk.bsize>512*1024**2,'Steam 缓存盘空间不足。','ARK-2001');
+          for(const row of batch){row.sent=now();row.attempts++;active.set(row.file,row);}
+          show(active.size);
+          await send(g,command(g,j.d,batch.map(row=>row.op)));
+        }else if(active.size && !completed && writes.size<4){
+          await sleep(poll);
+          poll=Math.min(180,poll+20);
+        }
       }
+    }finally{
+      await Promise.all(writes);
     }
+    if(writeFailure)throw writeFailure;
+    await gate();
     for(const op of j.downloads.values()){
       if(++checked%64===0){await delay(0);await gate();}
       if(!E.cached(g,j,op))throw problem(3304);
     }
   }
 }
-module.exports={problem,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};
+module.exports={problem,verifyUnchanged,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};

@@ -90,7 +90,7 @@ function parse(text) {
     pending: build !== target || !!(flags & 2),
   };
 }
-function locate({steam: override, selected, report = {}} = {}) {
+function locate({steam: override, selected, report = {}, repair = false} = {}) {
   const steam = path.resolve(override ||
     reg('', 'SteamPath') ||
       path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Steam'),
@@ -142,7 +142,8 @@ function locate({steam: override, selected, report = {}} = {}) {
       }
     }
     const missingExe=!fs.existsSync(exe);
-    if(missingExe&&!interrupted){
+    const repairable=repair && [54,566].includes(meta.flags) && meta.emptyTransfer && fs.existsSync(path.dirname(exe));
+    if(missingExe&&!interrupted&&!repairable){
       if(fs.existsSync(root))report.missingExe=true;
       return;
     }
