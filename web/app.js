@@ -822,9 +822,12 @@ function paint(s) {
   text('demo', sim ? '退出演示' : '体验演示');
   $('quit').disabled = !!sim || s.busy;
   const redirect = p === 'blocked' && s.diagnostic?.code === 'INSTALL_REDIRECT';
-  text('title', redirect ? '不支持重定向安装路径' :
+  const optional=p==='current' && g?.optionalDlc;
+  const mapName=optional && (s.catalog.find(d=>d.id===optional.id)?.[language] || 'DLC '+optional.id);
+  text('title', optional ? '仅有新增 DLC 待安装' : redirect ? '不支持重定向安装路径' :
     s.paused ? '下载已暂停' : s.recovery && p === 'ready' ? '继续未完成的更新' : titles[p]);
-  text('message', s.diagnostic?.code==='ARK-1099'?'无法完成扫描，请重新检测或选择游戏目录。仍然失败时，请在反馈中补充操作步骤。':
+  text('message', optional ? mapName+' · '+tr('剩余下载')+' '+bytes(optional.remaining)+' · '+tr(s.message) :
+    s.diagnostic?.code==='ARK-1099'?'无法完成扫描，请重新检测或选择游戏目录。仍然失败时，请在反馈中补充操作步骤。':
     s.diagnostic?.code==='ARK-1109' ? tr(s.message)+' · StateFlags '+(g?.flags??'—') : s.message);
   text('version', g ? tr('版本') + ' ' + tr(g.build) + (g.build !== g.target ? ' → ' + tr(g.target) : '') : '版本未知');
   text(
@@ -1133,7 +1136,7 @@ function paintCatalog(s, items) {
       active = s.busy && item.id && item.id === s.depot;
     let label = '已安装';
     if (listMode === 'extra') label = item.unknown ? '资料待同步' : '无独立内容库';
-    else if (listMode === 'missing') label = '未安装';
+    else if (listMode === 'missing') label = s.install?.optionalDlc?.id===item.id ? 'Steam 待安装' : '未安装';
     else if (p === 'finished' && item.counts) label = '已校验';
     else if (active) label = '处理中';
     else if (item.counts) {

@@ -365,3 +365,17 @@ test('1044 with a current build and staged bytes needs Steam completion, includi
   }
   assert.equal(fs.readFileSync(g.file,'utf8'),g.text);
 });
+
+test('534 independent transfer requires Steam exit, zero counters and an empty stage',async t=>{
+  const {s,g,run,read}=paused1558(t,'"StateFlags" "534" "BytesDownloaded" "0" "BytesStaged" "0"');
+  L.client.mock.mockImplementation(()=>({steam:true,game:false}));
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');
+  L.client.mock.mockImplementation(()=>({steam:false,game:false}));
+  const stage=path.join(g.apps,'downloading','2399830');
+  fs.mkdirSync(stage,{recursive:true});fs.writeFileSync(path.join(stage,'partial'),'abc');
+  await run('scan');assert.equal(s.diagnostic?.code,'ARK-3303');
+  fs.unlinkSync(path.join(stage,'partial'));
+  await run('scan');assert.equal(s.phase,'online',s.message);await run('start');
+  assert.equal(s.phase,'review',s.message);assert.equal(read(base),'AAA');
+  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);assert.equal(read(base),'BBB');
+});

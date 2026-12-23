@@ -1,4 +1,4 @@
-ARK Update Assistant · Windows x64 · v0.8.1 R2
+ARK Update Assistant · Windows x64 · v0.8.2
 
 Steam client downloads (default)
 
@@ -53,7 +53,7 @@ Sign-in timeout or NET_ACCESS · Check mobile approval, network or firewall rule
 Slow client downloads · Outstanding chunks count requests submitted to Steam and awaiting verification. Check Steam region and bandwidth settings. During downloads you can cancel, wait for the task to stop, switch to independent mode and exit Steam. Never interrupt writes.
 The assistant tries more Steam servers after timeouts or temporary failures. Access denials, rate limits and certificate errors stop retries. Windows folder names with Unicode characters and parentheses are supported.
 
-The assistant leaves 2 GiB of available RAM for the system and budgets a quarter of the remainder for temporary blocks, allocated on demand. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
+The independent downloader adjusts concurrency to available RAM and chunk sizes. Steam controls its own connections in client mode. The assistant retries damaged chunks before writing. During patching, it allocates temporary buffers on demand. With ample memory it uses a quarter of the amount above 2 GiB. Under pressure it can keep a smaller buffer in RAM, and at 384 MiB available or less it stores new cycle buffers on disk. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
 For ARK-2003, check game drive permissions and free space. ARK-2006 means temporary data failed verification. Keep the game closed. Check the disk and rescan to resume, or verify game files in Steam.
 In Steam pre-download mode, ARK-1101 through ARK-1104 indicate missing update data or conflicting targets. Refresh Steam Downloads, wait for preparation, pause and rescan. ARK-2001 indicates insufficient space. Recovery credits already allocated growth and retains the safety margin.
 Manage cache previews verified chunks from completed updates. Confirm to remove them, then rescan. Recovery data and unknown files are preserved.

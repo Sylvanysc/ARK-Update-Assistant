@@ -201,15 +201,20 @@ function confined(root, rel) {
 function installPath(p, isDir = false) {
   return plain(p, isDir, true);
 }
-function plain(p, isDir = false, gamePath = false) {
-  const a = fs.lstatSync(p);
+// NTFS file IDs can exceed Number.MAX_SAFE_INTEGER. Keep the ordinary
+// number-based stats API for space accounting and use BigInt for identity.
+function plainExact(p,isDir=false) {
+  return plain(p,isDir,false,true);
+}
+function plain(p, isDir = false, gamePath = false, exact = false) {
+  const a = fs.lstatSync(p,{bigint:exact});
   const redirected = a.isSymbolicLink() ||
     fs.realpathSync.native(p).toLowerCase() !== path.resolve(p).toLowerCase();
   if (gamePath && redirected) {
     throw Object.assign(Error('检测到 ARK 安装路径存在链接或重定向，助手已停止更新。请在 Steam「设置 → 存储空间」中选中 ARK，点击「移动」，移到未重定向的游戏库后重新检测。'), { code: 'INSTALL_REDIRECT' });
   }
   check(
-    !redirected && (isDir ? a.isDirectory() : a.isFile() && a.nlink === 1),
+    !redirected && (isDir ? a.isDirectory() : a.isFile() && a.nlink === (exact ? 1n : 1)),
     '遇到链接、重定向或非普通文件，已停止',
   );
   return a;
@@ -241,6 +246,7 @@ module.exports = {
   confined,
   installPath,
   plain,
+  plainExact,
   folder,
   atomic,
   check,

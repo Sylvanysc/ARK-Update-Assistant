@@ -71,21 +71,19 @@ async function rebuild(g,jobs,gate){
   }
 }
 // Durable copies cover live cycle buffers and partially overlapping writes.
-// Cursor records are informational. Recovery always rechecks destination hashes.
+// Recovery rechecks destination hashes. No second fsync for a cursor file.
 function journal(g,j){
   const dir=pathFor(g,j,'recovery');
   L.folder(dir);
   const filename=o=>path.join(dir,o.id+'-'+o.sha+'.block');
   const retired=new Set();
-  const position=path.join(dir,'progress.json');
-  let count=0;
   return {
-    protect(o,b){
+    async protect(o,b){
       const file=filename(o);
       if(fs.existsSync(file)){
         if(L.plain(file).size===o.len && L.sha(fs.readFileSync(file))===o.sha)return;
       }
-      L.atomic(file,b);
+      await require('./engine').storeChunk(file,b);
     },
     read(o){
       const file=filename(o);
@@ -94,11 +92,9 @@ function journal(g,j){
       return L.sha(buf)===o.sha?buf:null;
     },
     retire(o,protectedBlock){
-      count++;
       if(protectedBlock)retired.add(filename(o));
     },
     synced(){
-      L.atomic(position,JSON.stringify({depot:j.d.id,target:j.d.target,checked:count}));
       for(const file of retired)if(fs.existsSync(file)){L.plain(file);fs.unlinkSync(file);}
       retired.clear();
     }

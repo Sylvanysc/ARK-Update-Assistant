@@ -3,8 +3,8 @@ const os = require('node:os');
 const fs = require('node:fs'),
   path = require('node:path'),
   crypto = require('node:crypto');
-const { check, plain, installPath, folder, confined, sha, atomic, parse } = require('./local');
-const { fingerprint, loadManifest, buildPlan } = require('./plan');
+const { check, plain, plainExact, installPath, folder, confined, sha, atomic, parse } = require('./local');
+const { fileForPatch, fingerprint, loadManifest, buildPlan } = require('./plan');
 const scratch = require('./stash');
 const { guardFiles } = require('./guard');
 const GiB = 2 ** 30;
@@ -13,8 +13,8 @@ const files = (m) => m.files.filter((f) => !(f.flags & 64));
 const layoutOps = require('./layout');
 const fail = '清单包含路径冲突或不支持的文件类型，请使用 Steam 更新。';
 function makeJob(d, oldM, newM) {
-  const old = files(oldM),
-    next = files(newM),
+  const old = files(oldM).map(fileForPatch),
+    next = files(newM).map(fileForPatch),
     map = new Map(old.map((f) => [f.filename.toLowerCase(), f]));
   check(!oldM.filenames_encrypted && !newM.filenames_encrypted, '本机清单已加密，请使用 Steam 更新');
   check(
@@ -213,9 +213,10 @@ async function space(g,plan,recover,writing=false) {
   }
   const cached = writing ? totals.cache : module.exports.cacheSize(g,jobs);
   // Each live cycle block has a second durable copy. Completed writes hold
-  // their copies until the next 64 MiB flush (plus one maximum-sized block).
+  // up to 64 MiB of retired copies, plus one maximum-sized block
+  // and up to 4 MiB of prefetched cycle sources.
   const journalBytes=g.durable ? jobs.reduce((max,j)=>Math.max(max,
-    Math.min(j.counts.patch||0,(j.peak||0)+80*1024**2)),0) : 0;
+    Math.min(j.counts.patch||0,(j.peak||0)+84*1024**2)),0) : 0;
   const needed = journalBytes+(writing ? totals.grow + (totals.spill || 0) + (totals.margin ?? 2*GiB) - allocated : totals.reserve - cached - allocated);
   return {allocated,cached,needed,journalBytes};
 }
@@ -253,7 +254,11 @@ async function digest(file, step) {
   }
   return hash.digest('hex');
 }
-async function verifyOld(g, jobs, step) {
+// Only a successful old-file pass under the same exclusive handles can
+// authorize direct moves. Resume, overlap and cycle handling stay block-based.
+const verifiedBy = new WeakMap();
+async function verifyOld(g, jobs, step, guard) {
+  for (const job of jobs) verifiedBy.delete(job);
   for (const j of jobs)
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
@@ -270,19 +275,80 @@ async function verifyOld(g, jobs, step) {
       throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
           {code:'ARK-4001',failedFile:path.win32.basename(f.filename)});
     }
+  if (guard?.copyBatch) {
+    guard.check();
+    for (const job of jobs) verifiedBy.set(job,guard);
+  }
 }
 function cacheFile(g, j, op) {
   return path.join(g.work, String(j.d.id), op.sha + '.chunk');
 }
-function cached(g, j, op) {
+// Avoid retaining every BigIntStats field on large depots.
+function stamp({dev,ino,size,mtimeNs,ctimeNs,birthtimeNs}) {
+  return {dev,ino,size,mtimeNs,ctimeNs,birthtimeNs};
+}
+function sameChunk(a,b) {
+  return a.dev===b.dev && a.ino===b.ino && a.size===b.size &&
+    a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs && a.birthtimeNs===b.birthtimeNs;
+}
+// Scope stamps to a single transfer pass. A later run or actual write always
+// hashes its input. New arrivals still get a read-back after the disk flush.
+function cached(g, j, op, stamps) {
   const p = cacheFile(g, j, op);
-  if (!fs.existsSync(p) || plain(p).size !== op.len) return null;
+  if (!fs.existsSync(p)) return null;
+  const st=plainExact(p);
+  if (st.size !== BigInt(op.len)) return null;
   const b = fs.readFileSync(p);
-  return sha(b) === op.sha ? b : null;
+  if (b.length!==op.len || sha(b)!==op.sha) return null;
+  stamps?.set(op.sha,stamp(st));
+  return b;
+}
+// Read new arrivals back while later requests are in flight. Keep the
+// synchronous small-file path for tiny blocks. A stamp only survives this
+// download pass; the writer still checks the payload it actually consumes.
+async function verifyStored(g,j,op,stamps) {
+  if(op.len<65536)return !!cached(g,j,op,stamps);
+  const file=cacheFile(g,j,op);
+  let h;
+  try {
+    const st=plainExact(file);
+    if(st.size!==BigInt(op.len))return false;
+    h=await fs.promises.open(file,'r');
+    const bytes=await readAt(h,0,op.len);
+    if(bytes.length!==op.len || sha(bytes)!==op.sha)return false;
+    stamps.set(op.sha,stamp(st));
+    return true;
+  } catch(e) {
+    if(e.code==='ENOENT')return false;
+    throw e;
+  } finally {await h?.close();}
+}
+function cacheReady(g,j,op,stamps) {
+  const before=stamps.get(op.sha),file=cacheFile(g,j,op);
+  if (before && fs.existsSync(file) && sameChunk(before,plainExact(file))) return true;
+  return !!cached(g,j,op);
 }
 // Flush and rename outside the main event loop. Never expose partial data
 // to a subsequent scan or allow writing game files before all flushes finish.
-async function storeChunk(file,bytes) {
+async function storeChunk(file,bytes,source) {
+  // The game library may be on a different drive. Adopt only our own
+  // completed, single-link Steam result. Keep the copy path for other cases.
+  if(source && source.st.dev===source.volume){
+    try {
+      const h=await fs.promises.open(source.file,'r+');
+      try {
+        if(sameChunk(source.st,await h.stat({bigint:true}))){
+          await h.sync();
+          if(sameChunk(source.st,plainExact(source.file))){
+            await fs.promises.rename(source.file,file);
+            return true;
+          }
+        }
+      } finally { await h.close(); }
+    }catch(e){
+      if(!['EXDEV','EPERM','EACCES','EBUSY','ENOENT','EEXIST'].includes(e.code))throw e;
+    }
+  }
   const temp=file+'.'+crypto.randomUUID()+'.tmp';
   const handle=await fs.promises.open(temp,'wx');
   try {
@@ -318,16 +384,28 @@ function downloadMeter(now=()=>performance.now()) {
   };
 }
 
+// Budget encrypted and decoded data, readback and one window of queued writes.
+// Keep a small OS reserve under pressure without turning 1 GiB into one slot.
+function transferCapacity(decoded,compressed,free=os.freemem()) {
+  const MiB=2**20;
+  const slot=Math.max(8*MiB,4*decoded+2*compressed+2*MiB);
+  const budget=Math.min(free*0.18,free-256*MiB);
+  return Math.max(1,Math.floor(budget/slot));
+}
+
 // Use verified network completions, not individual latency or local cache hits.
 // Multiple workers may have waited for the very same initial server probe.
 async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, options={}) {
-  // Keep room for the OS and per-transfer encrypted, decoded and pending
-  // write buffers. No fixed connection ceiling, including on a proxy.
-  const capacity = () => Math.max(1, Math.floor((os.freemem()-1.125*GiB)/(64*2**20)));
   const manual=options.parallel || 0, now=options.now || (()=>performance.now());
   for (const j of jobs) {
     folder(path.join(g.work, String(j.d.id)));
-    const iter = j.downloads.values();
+    const iter = j.downloads.values(), stamps = new Map();
+    let decoded=0,compressed=0;
+    for(const op of j.downloads.values()){
+      decoded=Math.max(decoded,op.len);
+      compressed=Math.max(compressed,op.compressed||op.len);
+    }
+    const capacity=()=>transferCapacity(decoded,compressed);
     let target=manual || 8, limit=Math.min(target,capacity()), error;
     let lastLimit=0, plateau=0;
     let start=now(), count=0, retries=0, bytes=0, previous=0, declines=0;
@@ -367,10 +445,17 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       if (error) return;
       step(0,j.d,op.file);
       let received=0;
-      if (!cached(g,j,op)) {
+      if (!cached(g,j,op,stamps)) {
         let retried=false;
-        const buf=await fetch(j.d,op.sha,op.len,()=>{retried=true;},op.compressed);
-        check(buf.length === op.len && sha(buf) === op.sha, '下载块校验失败');
+        const request=()=>fetch(j.d,op.sha,op.len,()=>{retried=true;},op.compressed);
+        let buf=await request();
+        if(buf?.length!==op.len || sha(buf)!==op.sha){
+          await gate();
+          if(error)return;
+          retried=true;
+          buf=await request();
+          check(buf?.length===op.len && sha(buf)===op.sha,'下载块校验失败');
+        }
         received=op.compressed;
         sample(received,retried);
         // Network slots are independent of queued flushes. Apply disk backpressure
@@ -378,7 +463,13 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
         writing++;
         try {
           pump();
-          await (options.storeChunk || storeChunk)(cacheFile(g,j,op),buf);
+          const store=options.storeChunk || storeChunk,file=cacheFile(g,j,op);
+          await store(file,buf);
+          if(!await verifyStored(g,j,op,stamps)){
+            check(sha(buf)===op.sha,'下载缓存损坏');
+            await store(file,buf);
+            check(await verifyStored(g,j,op,stamps),'下载缓存损坏');
+          }
         } finally { writing--; }
       }
       step(op.compressed,j.d,op.file,received);
@@ -408,7 +499,7 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
         await new Promise(resolve=>setImmediate(resolve));
         await gate();
       }
-      check(cached(g, j, op), '下载缓存损坏');
+      check(cacheReady(g,j,op,stamps), '下载缓存损坏');
     }
   }
 }
@@ -431,12 +522,24 @@ async function readAt(handle, offset, len) {
   }
   return buf.subarray(0, n);
 }
+// Verified normal jobs can defer a flush until either the ordinary write
+// window or the recovery-copy budget is full. Replay keeps its original limit.
+function flushDue(dirty, protectedBytes, elapsed, verified, free) {
+  const MiB=2**20;
+  if(dirty<64*MiB)return false;
+  if(!verified || protectedBytes>=64*MiB || elapsed>=5000 || dirty>=GiB)return true;
+  // Under memory pressure Windows can stall the copy itself for seconds
+  // before the larger flush window is reached. Drain smaller batches early.
+  return (free??os.freemem())<2*GiB;
+}
 // A resumed pass checks destinations first. A missing source can only be
 // replaced by a verified matching block from an authorized Steam session.
 async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = diskMargin(j.counts)) {
   let owned, stash;
   const writer = guard || await guardFiles(g, [j]);
-  const handles = new Map();
+  const direct = !recover && verifiedBy.get(j) === writer;
+  verifiedBy.delete(j);
+  const handles = new Map(), prepared = new Map();
   const get = async (name) => {
     const file = confined(g.root, name),
       key = file.toLowerCase();
@@ -456,13 +559,16 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       if ((await h.stat()).size < f.size) await writer.truncate(f.filename, f.size);
     }
     const journal=g.durable ? require('./recovery').journal(g,j) : null;
-    let dirty = 0, last = Date.now();
-    async function checkpoint(bytes) {
+    let dirty = 0, last = Date.now(), flushed = last, protectedBytes = 0;
+    async function checkpoint(bytes, protectedBlock = false) {
       dirty += bytes;
-      if (dirty >= 64 * 1024 ** 2) {
+      if (protectedBlock) protectedBytes+=bytes;
+      if (flushDue(dirty,protectedBytes,Date.now()-flushed,direct)) {
         await writer.sync();
         journal?.synced();
         dirty = 0;
+        protectedBytes = 0;
+        flushed = Date.now();
       }
       if (Date.now() - last > 5000) {
         if (g.file) checkIdle(g);
@@ -471,19 +577,64 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       }
     }
     const complete = new Set(j.plan.files.filter(f=>f.complete).map(f=>f.filename.toLowerCase()));
-    for (const s of steps) {
-      const o = s.op;
+    async function protect(op) {
+      const b=await readAt(await get(op.src.file),op.src.offset,op.len);
+      if (b.length!==op.len || sha(b)!==op.sha) return null;
+      await journal?.protect(op,b);
+      return b;
+    }
+    // Later cycle sources are still intact by construction. Keep their
+    // original stash lifetimes and wait for durability before each overwrite.
+    function prepareCycles(index,file) {
+      let bytes=0;
+      for(let i=index;i<Math.min(steps.length,index+32)&&prepared.size<4;i++){
+        const {stash,op}=steps[i];
+        if(!stash)continue;
+        bytes+=op.len;
+        if(op.file!==file || op.src.file.toLowerCase()!==file || bytes>4*1024**2)break;
+        prepared.set(op,protect(op).then(data=>({data}),error=>({error})));
+      }
+    }
+    let ahead;
+    const canMove = ({op:o,stash,fromStash}) => !stash && !fromStash && o.type==='move' &&
+      o.src.file.toLowerCase()===o.file && o.src.len===o.len && Math.abs(o.src.offset-o.offset)>=o.len;
+    for (let index=0;index<steps.length;index++) {
+      const s=steps[index],o=s.op;
       if(complete.has(o.file)){
         if(!s.stash)step(o.len,j.d,o.file);
         continue;
       }
       if (s.stash) {
-        const b = await readAt(await get(o.src.file), o.src.offset, o.len);
-        if (b.length === o.len && sha(b) === o.sha) {
-          journal?.protect(o,b);
-          stash.put(s,b);
-          await checkpoint(0);
+        if(direct && journal && !prepared.size){
+          prepareCycles(index,o.file);
+          // Parallel reads can finish out of order. A failed journal in this
+          // group must stop its first overwrite, even if another read won.
+          const group=await Promise.all(prepared.values());
+          const failed=group.find(r=>r.error);
+          if(failed)throw failed.error;
         }
+        const result=await prepared.get(o);
+        prepared.delete(o);
+        if(result?.error)throw result.error;
+        const b=result ? result.data : await protect(o);
+        if(b)stash.put(s,b);
+        await checkpoint(0);
+        continue;
+      }
+      if (direct && canMove(s)) {
+        const group=[o];
+        let bytes=o.len;
+        while(group.length<16 && index+1<steps.length){
+          const next=steps[index+1];
+          if(next.op.file!==o.file || !canMove(next) || bytes+next.op.len>16*1024**2)break;
+          group.push(next.op);
+          bytes+=next.op.len;
+          index++;
+        }
+        await checkpoint(0);
+        await writer.copyBatch(o.file,group);
+        await checkpoint(bytes);
+        step(bytes,j.d,o.file);
         continue;
       }
       const h = await get(o.file);
@@ -497,7 +648,10 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
         continue;
       }
       let b;
-      if (o.type === 'download') b = cached(g, j, o);
+      if (o.type === 'download') {
+        b = ahead?.op===o ? ahead.bytes : cached(g,j,o);
+        ahead=undefined;
+      }
       else if (s.fromStash) b = stash.take(o);
       else {
         b = await readAt(await get(o.src.file), o.src.offset, o.len);
@@ -510,10 +664,19 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
         check(b.length === o.len && sha(b) === o.sha, '修复数据校验失败');
       }
       await checkpoint(0);
-      if(overlap&&!s.fromStash)journal?.protect(o,b);
-      await writer.write(o.file, o.offset, b);
+      if(overlap&&!s.fromStash)await journal?.protect(o,b);
+      // Start one verified cache read during the previous pipe write.
+      // Do not read across a stash, recovery step or file boundary.
+      const next=steps[index+1];
+      const pending=writer.write(o.file,o.offset,b);
+      try {
+        if(direct && next && !next.stash && next.op.type==='download' &&
+           next.op.file===o.file && next.op.len<=4*1024**2){
+          ahead={op:next.op,bytes:cached(g,j,next.op)};
+        }
+      } finally { await pending; }
       journal?.retire(o,s.fromStash||overlap);
-      await checkpoint(b.length);
+      await checkpoint(b.length,s.fromStash||overlap);
       step(o.len, j.d, o.file);
     }
     // A crash can damage even a region that was originally marked "keep".
@@ -535,6 +698,7 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
     journal?.synced();
     writer.check();
   } finally {
+    await Promise.all(prepared.values());
     try { await Promise.all([...handles.values()].map(h => h.close())); }
     finally {
       try { try { stash?.close(); } finally { owned?.close(); } }
@@ -675,7 +839,7 @@ function cleanup(g, jobs) {
   check(!failed,'安装已完成，部分临时缓存保留在游戏库。','ARK-5001');
 }
 module.exports = {
-  storeChunk, cacheFile, space, identityOf, finishCleanup, validatePlan, checkRecovery,
+  transferCapacity, storeChunk, sameChunk, cacheFile, verifyStored, cacheReady, space, identityOf, finishCleanup, validatePlan, checkRecovery,
   preserveMarkers,
   digest,
   cached,
@@ -689,6 +853,7 @@ module.exports = {
   prefetch,
   downloadMeter,
   cacheSize,
+  flushDue,
   writeJob,
   verifyNew,
   buildRecord,

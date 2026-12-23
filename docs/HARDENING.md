@@ -8,8 +8,10 @@
 - **授权**　Windows DPAPI 绑定当前登录用户。助手清零临时字节数组，尽早释放令牌、密码和验证码引用。JavaScript 字符串和第三方库内部副本无法保证立即擦除。请勿在不可信的 Windows 用户环境中保存授权。
 - **清单**　确认更新后，先核对 Steam 公开分支版本和全部已安装内容库的清单编号。对变化的内容库再通过 Steam 授权的 HTTPS 服务获取目标清单，必要时解密文件名。按规范化路径排序，逐个比较文件名、长度、标志、链接目标、文件哈希及数据块偏移、长度和哈希形成的 SHA-256 指纹。网络失败或不一致时停止。现有解析库跳过 Valve 的签名段，不能独立验证该签名。移除和改名还需从 Steam 核对旧清单。未变更文件不做全盘重验。
 - **占用**　内置 Windows PowerShell 进程通过二进制管道接收文件表与数据。文件名不拼接到命令。对原地写入的文件，写入器从原文件校验前到提交完成持有 FileShare.Read 句柄，允许普通读取，阻止其他常规写入或删除。写入期间定期检查进程、安装记录和文件身份。若系统限制 PowerShell，或有其他写入器，请用 Steam 处理，不要降低系统安全策略。
-- **中断**　写入前留存原安装记录、差分标记和新旧清单指纹。约每 64 MiB 及每个内容库完成时请求持久化。重试时检查目标块，重新获取缺失或损坏的数据，包括原位保留块。全部变更文件通过 SHA-1 校验后才原子替换安装记录，再清理与备份相同的差分标记。提交后立即断电可能遗留缓存。助手没有完整游戏回滚副本，断电恢复仍依赖磁盘、相同的清单和 Steam 授权。
-- **资源**　单个清单原始字节上限为 128 MiB，每个内容库调度时允许最多 750,000 个写操作、4,000,000 条依赖边和 128 MiB 同时暂存的循环搬移数据。超过预算时在写入前停止。这些限制不代表程序全部内存用量。
+- **中断**　写入前留存原安装记录、差分标记和新旧清单指纹。写入进程持有文件锁且原文件校验通过后，普通写入约每 1 GiB 请求持久化。累计写入至少 64 MiB 且距离上次刷盘已满 5 秒，或可用内存低于 2 GiB 且已写入 64 MiB 时，会提前刷盘。待释放恢复副本累计约 64 MiB 即刷盘，成功后才删除副本。中断恢复仍约每 64 MiB 刷盘，每个内容库完成时也会刷盘。突然断电可能需要重新获取更多数据。重试时检查目标块，重新获取缺失或损坏的数据，包括原位保留块。全部变更文件通过 SHA-1 校验后才原子替换安装记录，再清理与备份相同的差分标记。提交后立即断电可能遗留缓存。助手没有完整游戏回滚副本，断电恢复仍依赖磁盘、相同的清单和 Steam 授权。
+- **资源**　独立下载按可用内存、压缩块与解压块大小估算并发，同时考虑等待写入和回读的缓冲区。手动并发是上限。Steam 客户端自行管理网络连接，助手按块大小控制同时落盘的数量。循环搬移在低内存时使用少量内存，超出预算的部分使用游戏盘临时文件。可用内存降至 384 MiB 或以下时，新的循环暂存块全部走磁盘。
+- **坏块与重试**　客户端首块完全无返回时，三轮等待分别约 8、12、20 秒，启动命令、暂停、文件变化和磁盘操作另计。已存在的异常块会先观察，确认稳定后临时改名，再请求同一块。助手保留原文件，已验证的替代块放入私有缓存。若 Steam 同时生成新文件，原件可能留在同目录的唯一 .bak 文件中。回读失败时，用已校验的内存数据重写一次。持续失败时停止，不拿未通过校验的数据更新游戏。
+- **写入**　同方向、等长且连续的搬移最多合并读取 16 块、16 MiB。区域交叠时按原顺序逐块写入。每组循环搬移的恢复副本全部准备成功后才开始改写。
 
 ## 本地复核
 
@@ -37,6 +39,8 @@ node tools/provenance.js dist/v0.7.0
 
 The build pins the official Windows x64 Node.js runtime by SHA-256, disables third-party login debug output and blocks sign-in when core Node tracing is active. Sensitive buffers are cleared where possible. JavaScript strings cannot be guaranteed to disappear from memory immediately.
 
-The assistant compares normalized target manifests with fresh Steam-authorized HTTPS responses. Removing or renaming a file also requires verification of the old manifest. The parser does not independently verify Valve's digital signature. A PowerShell worker holds Windows write handles for in-place changes. The assistant requests disk flushes in batches of about 64 MiB and rechecks affected chunks on recovery. Interrupted updates still depend on matching manifests, a working disk and access to Steam.
+The assistant compares normalized target manifests with fresh Steam-authorized HTTPS responses. Removing or renaming a file also requires verification of the old manifest. The parser does not independently verify Valve's digital signature. The independent downloader sizes its window using available memory and chunk sizes. Steam controls its own network connections. A missing first Steam result gets three waits of about 8, 12 and 20 seconds, excluding command execution and disk operations. Stable invalid results can be set aside while the assistant requests a replacement. A failed cache readback gets one rewrite from verified memory. Persistent failures stop the update.
+
+A PowerShell worker holds Windows write handles for in-place changes. Contiguous moves share a read of up to 16 chunks or 16 MiB. Overlapping writes keep their original order. Cycle recovery copies must all succeed within a group before its first overwrite. Verified writes under the original lock request a flush at about 1 GiB, or after 5 seconds once 64 MiB has accumulated. Below 2 GiB of available RAM the window shrinks to 64 MiB. Pending recovery copies trigger a flush at about 64 MiB and are removed only after success. Replay keeps the 64 MiB interval. Each depot ends with a flush. Power loss can require additional downloads. Recovery rechecks affected chunks. Interrupted updates still depend on matching manifests, a working disk and access to Steam.
 
 The public EXE has a temporary self-signature. The build deletes the temporary private key after signing. Do not install a certificate or change system trust. The community check verifies the local signature, recorded source commit and artifact hashes. It does not certify publisher identity, a trusted timestamp or immutable releases. The attached provenance.json is an unsigned local build inventory.

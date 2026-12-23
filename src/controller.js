@@ -27,7 +27,6 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     languageMode: mode,
     language: resolveLanguage(mode, locale),
     version,
-    revision:2,
     diagnostic: null,
     phase: 'scan',
     mode: 'client',
@@ -231,8 +230,13 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     L.installPath(g.root, true);
     s.gameRoot = g.root;
     if (s.mode==='client') {
+      const optional=desktop.optionalDlc(g,s.catalog);
+      if(optional){
+        s.install.optionalDlc=optional;
+        return phase('current','本体和已安装内容与本机 Steam 记录一致。可在 Steam 管理新增 DLC。');
+      }
       g.reconcile=[54,566].includes(g.flags) && g.emptyTransfer===true && !s.steam.game;
-      online.eligible(g,false,g.reconcile);
+      online.eligible(g,g.flags===534 && s.steam.game,g.reconcile);
       const result=desktop.discover(g);
       if(result.current)return phase('current','本机 Steam 缓存与已安装版本一致。可切换独立下载在线核对。');
       g=result.g;
@@ -248,7 +252,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       online.eligible(g,s.steam.steam);
       s.prep.pending=false;
       s.install.target=g.build;
-      if (g.flags===1558 || g.flags===1556) return phase('online','检测到已暂停的 Steam 更新。登录后将核对官方清单，写入前还会检查文件锁和原文件。');
+      if (g.flags===1558 || g.flags===1556 || g.flags===534) return phase('online','检测到已暂停的 Steam 更新。登录后将核对官方清单，写入前还会检查文件锁和原文件。');
       return phase('online','无需在 Steam 预下载。退出游戏和 Steam 后登录，获取官方清单并计算所需空间。');
     }
     if(g.flags&16) online.eligible(g,s.steam.steam);
@@ -528,7 +532,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         await E.verifyOld(g, jobs, async (n, d, file) => {
           next(n, d, file);
           await gate();
-        });
+        },guard);
       }
       await gate();
       E.checkIdle(g);

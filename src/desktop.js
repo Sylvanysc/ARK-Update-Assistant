@@ -2,6 +2,7 @@
 // No login material passes through this transport. Steam resolves its own
 // session and CDN. All commands are fixed, with numeric IDs and manifest SHA-1s.
 const fs=require('node:fs'), path=require('node:path');
+const {randomUUID}=require('node:crypto');
 const run=require('node:util').promisify(require('node:child_process').execFile);
 const {setTimeout:delay}=require('node:timers/promises');
 const L=require('./local'), E=require('./engine'), P=require('./plan');
@@ -32,6 +33,32 @@ function targets(g) {
     return publicPlan(g,apps);
   } catch { throw problem(3301); }
   finally { db?.close(); }
+}
+// A single optional map can be queued while every installed depot is current.
+// This classification is for display only. It must never authorize a patch.
+function optionalDlc(g,catalog){
+  if(![1044,1052,1556].includes(g.flags) || g.interrupted || g.missingExe ||
+     g.branch!=='public' || g.pending || g.target!==g.build || !g.text) return;
+  const staged=/"StagedDepots"\s*\{\s*"(\d+)"\s*\{([^{}]*)\}\s*\}/i.exec(g.text);
+  const transfer=/"DlcDownloads"\s*\{\s*"(\d+)"\s*\{([^{}]*)\}\s*\}/i.exec(g.text);
+  if(!staged || !transfer)return;
+  const id=Number(staged[1]),owner=Number(transfer[1]);
+  if(owner===L.APP || !catalog.some(d=>d.id===id && d.owner===owner) ||
+     g.depots.some(d=>d.id===id || d.owner===owner))return;
+  const field=(s,key)=>s.match(new RegExp('"'+key+'"\\s+"(\\d+)"','i'))?.[1];
+  const manifest=field(staged[2],'manifest');
+  const done=Number(field(transfer[2],'BytesDownloaded'));
+  if(!manifest || !/^[1-9]\d{0,19}$/.test(manifest) || BigInt(manifest)>0xffffffffffffffffn ||
+     field(staged[2],'dlcappid')!==transfer[1] || Number(field(staged[2],'size'))!==g.stage ||
+     Number(field(transfer[2],'BytesToDownload'))!==g.network || Number(field(g.text,'BytesDownloaded'))!==done ||
+     ![g.stage,g.network,g.stagedBytes,done].every(Number.isSafeInteger) || g.network<=0 || g.stage<=0 ||
+     done>g.network || g.stagedBytes>g.stage || g.stagedBytes<0)return;
+  try{
+    const {build,changed}=module.exports.targets(g);
+    if(build===g.build && !changed.length)return {id,remaining:g.network-done};
+  }catch{
+    // No reliable public target. Keep the normal installation checks.
+  }
 }
 function load(g,id,gid){
   try {
@@ -71,8 +98,8 @@ function repairSelection(g){
   }catch{throw problem(3308);}
 }
 function repairJob(g,d,prev,dest,selection,audit){
-  const old=prev.files.filter(f=>!(f.flags&64));
-  const current=new Map(dest.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,f]));
+  const old=prev.files.filter(f=>!(f.flags&64)).map(P.fileForPatch);
+  const current=new Map(dest.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,P.fileForPatch(f)]));
   const restored=[];
   for(const f of old){
     const next=current.get(f.filename);
@@ -130,7 +157,7 @@ function discover(g){
     for(const d of g.depots)if(!jobs.some(j=>j.d.id===d.id)){
       const m=load(g,d.id,d.old);
       if(g.reconcile){
-        const files=m.files.filter(f=>!(f.flags&64));
+        const files=m.files.filter(f=>!(f.flags&64)).map(P.fileForPatch);
         if(files.reduce((n,f)=>n+f.size,0)!==d.size)throw problem(3301);
         for(const f of files)audit.push({name:f.filename,hash:f.sha_content,size:f.size,d});
       }
@@ -164,7 +191,7 @@ async function authenticateBinary(g){
   }catch{throw problem(3306);}
 }
 async function invoke(g,args){
-  try{ await run(clientExe(g),args,{cwd:g.steam,windowsHide:true,timeout:25000,maxBuffer:65536}); }
+  try{ await run(clientExe(g),args,{cwd:g.steam,windowsHide:true,timeout:15000,maxBuffer:65536}); }
   catch {throw problem(3304);}
 }
 function command(g,d,batch){
@@ -191,8 +218,8 @@ async function shutdown(g, gate){
   }
   throw problem(3305);
 }
-// Keep a bounded set of in-flight files. Only remove newly-created, verified
-// results after their private cache copies are durable. Never clear content/.
+// Keep a bounded set of in-flight files. Preserve pre-existing Steam files,
+// and retry only stable, invalid outputs. Never clear content/.
 async function download(g,jobs,step,gate,show,options={}){
   const {send=invoke,authenticate=authenticateBinary,now=Date.now,sleep=delay}=options;
   const dir=path.join(g.steam,'steamapps','content');
@@ -200,34 +227,78 @@ async function download(g,jobs,step,gate,show,options={}){
   if(fs.existsSync(dir))L.plain(dir,true);
   let started=false,checked=0;
   for(const j of jobs){
-    L.folder(path.join(g.work,String(j.d.id)));
+    const cacheDir=path.join(g.work,String(j.d.id));
+    L.folder(cacheDir);
+    const volume=L.plainExact(cacheDir,true).dev,stamps=new Map();
     // Stream the cache scan so the first missing block starts the network
     // immediately. Never allocate one outstanding request per manifest chunk.
     const pending=j.downloads.values(),active=new Map(),writes=new Set();
-    let exhausted=false,writeFailure;
+    let exhausted=false,writeFailure,dispatch;
+    const displaced=new Map();
+    // Restore a pre-existing file without replacing a racing Steam result.
+    // On a sharing violation leave the original in its unique backup.
+    function restore(file){
+      const backup=displaced.get(file);
+      if(!backup)return;
+      try{
+        L.plain(dir,true);
+        if(!E.sameChunk(backup.st,L.plainExact(backup.file)))return;
+        fs.linkSync(backup.file,file);
+        fs.unlinkSync(backup.file);
+        displaced.delete(file);
+      }catch{/* Never overwrite a newer result. */}
+    }
+    function badResult(row,st){
+      if(!row.bad || !E.sameChunk(row.bad.st,st))row.bad={st,since:now()};
+      return false;
+    }
+    function settled(row){
+      if(!row.bad)return false;
+      const shorter=row.bad.st.size<BigInt(row.op.len);
+      return now()-row.bad.since >= (shorter?6000:1000);
+    }
+    function retryDue(row){
+      if(row.bad){
+        if(now()-row.sent>=45000 && !settled(row))throw problem(3304);
+        return settled(row);
+      }
+      const age=now()-row.sent;
+      if(fs.existsSync(row.file))return age>=45000;
+      if(row.attempts===1 && arrivals-row.baseline>=18 && age>=5000)return true;
+      return age>=(probed?[12000,16000,20000]:[8000,12000,20000])[row.attempts-1];
+    }
     async function persist(row,data,st){
       const {file,op}=row;
-      await E.storeChunk(E.cacheFile(g,j,op),data);
-      if(!row.existing && row.attempts){
+      const own=!row.existing && row.attempts>0;
+      const dest=E.cacheFile(g,j,op);
+      const moved=await E.storeChunk(dest,data,own?{file,st,volume}:null);
+      if(!await E.verifyStored(g,j,op,stamps)){
+        if(L.sha(data)!==op.sha)throw problem(3304);
+        await E.storeChunk(dest,data);
+        if(!await E.verifyStored(g,j,op,stamps))throw problem(3304);
+      }
+      if(own && !moved){
         try{
-          const current=L.plain(file);
-          if(current.ino===st.ino&&current.mtimeMs===st.mtimeMs&&current.size===st.size)
+          if(E.sameChunk(L.plainExact(file),st))
             fs.unlinkSync(file);
         }catch{/* A retained Steam copy is harmless. */}
       }
+      restore(file);
       step(op.compressed,j.d,op.file,row.attempts?op.compressed:0);
     }
     async function collect(row){
       const {file,op}=row;
-      if(!fs.existsSync(file))return false;
+      if(!fs.existsSync(file)){row.bad=null;return false;}
       L.plain(dir,true);
       let data,st;
       try{
-        st=L.plain(file);
-        if(st.size!==op.len)return false;
+        st=L.plainExact(file);
+        if(row.bad && E.sameChunk(row.bad.st,st))return false;
+        row.bad=null;
+        if(st.size!==BigInt(op.len))return badResult(row,st);
         data=fs.readFileSync(file);
       }catch(e){if(['EBUSY','EACCES','EPERM','ENOENT'].includes(e.code))return false;throw e;}
-      if(data.length!==op.len || L.sha(data)!==op.sha)return false;
+      if(data.length!==op.len || L.sha(data)!==op.sha)return badResult(row,st);
       // Keep the first probe synchronous. Later disk flushes overlap Steam
       // requests. Backpressure is local to this task and errors drain below.
       if(!probed)await persist(row,data,st);
@@ -241,18 +312,21 @@ async function download(g,jobs,step,gate,show,options={}){
     // depot first and retry stalled rows before dispatching more work.
     // Steam controls the transport. Keep its queue fed without spawning
     // parallel Steam processes or issuing a large backlog on a slow route.
-    let probed=false,window=18,delivered=0,poll=40;
+    let probed=false,window=18,delivered=0,poll=12,arrivals=0,largest=0;
     const retry=[];
     try{
       while(!exhausted||active.size||retry.length){
         await gate();
-        if(writes.size>=4)await Promise.race(writes);
+        // Steam owns the network queue. Only delivered results consume a
+        // JS buffer. Bound their readback/flush queue by observed block size.
+        const slots=largest<65536?4:Math.min(4,E.transferCapacity(largest,0));
+        while(writes.size>=slots)await Promise.race(writes);
         if(writeFailure)throw writeFailure;
         const rows=[...active.values()];
         let completed=0,stalled=false,slow=false;
         for(let i=0;i<rows.length;){
-          if(writes.size>=4)break;
-          const group=rows.slice(i,i+4-writes.size);
+          if(writes.size>=slots)break;
+          const group=rows.slice(i,i+slots-writes.size);
           i+=group.length;
           const results=await Promise.allSettled(group.map(collect));
           for(const [k,result] of results.entries()){
@@ -260,8 +334,8 @@ async function download(g,jobs,step,gate,show,options={}){
             if(result.status==='rejected')throw result.reason;
             if(result.value){
               if(now()-row.sent>10000)slow=true;
-              active.delete(row.file);probed=true;completed++;
-            }else if(now()-row.sent>45000){
+              active.delete(row.file);probed=true;completed++;arrivals++;
+            }else if(retryDue(row)){
               if(row.attempts>=3)throw problem(3304);
               active.delete(row.file);retry.push(row);stalled=true;
             }
@@ -275,26 +349,45 @@ async function download(g,jobs,step,gate,show,options={}){
         }else if(delivered>=window && window<36){
           window+=9;delivered=0;
         }
-        if(completed||stalled){poll=40;show(active.size);}
+        if(completed||stalled){poll=12;show(active.size);}
+        // Keep collecting while steam.exe forwards a batch and exits. Never
+        // launch two commands at once, and drain the last one even on cancel.
+        if(dispatch){
+          if(!active.size)await dispatch;
+          else if(!completed){
+            await Promise.race([dispatch,delay(poll)]);
+            poll=Math.min(180,poll+20);
+          }
+          continue;
+        }
         if((retry.length||!exhausted)&&active.size<=(probed?Math.max(4,window-9):0)){
           const batch=[],capacity=probed?Math.min(9,window-active.size):1;
-          while((retry.length||!exhausted)&&batch.length<capacity){
+          fill: while((retry.length||!exhausted)&&batch.length<capacity){
             let row=retry.pop();
             if(!row){
               const item=pending.next();
               if(item.done){exhausted=true;break;}
               const op=item.value;
+              largest=Math.max(largest,op.len);
               if(++checked%32===0){await delay(0);await gate();}
-              if(E.cached(g,j,op)){step(op.compressed,j.d,op.file,0);continue;}
+              if(E.cached(g,j,op,stamps)){step(op.compressed,j.d,op.file,0);continue;}
               check(/^[0-9a-f]{40}$/.test(op.sha)&&Number.isSafeInteger(j.d.id),'Invalid chunk');
               const file=path.join(dir,L.APP+'_'+j.d.id+'_'+op.sha+'.chunk');
               row={op,file,existing:fs.existsSync(file),attempts:0};
             }
             if(fs.existsSync(row.file)){
-              if(writes.size>=4)await Promise.race(writes);
+              const cap=largest<65536?4:Math.min(slots,E.transferCapacity(largest,0));
+              while(writes.size>=cap)await Promise.race(writes);
               if(writeFailure)throw writeFailure;
               if(await collect(row))continue;
-              if(row.existing)throw problem(3304);
+              // A short result can still be an in-progress write. Observe it
+              // before taking it out of the way of download_chunk.
+              const start=now();
+              while(!settled(row) && fs.existsSync(row.file)){
+                if(now()-start>=15000)throw problem(3304);
+                await sleep(250);await gate();
+                if(await collect(row))continue fill;
+              }
             }
             batch.push(row);
           }
@@ -308,23 +401,42 @@ async function download(g,jobs,step,gate,show,options={}){
           stable(g);
           const disk=fs.statfsSync(path.dirname(dir));
           check(disk.bavail*disk.bsize>512*1024**2,'Steam 缓存盘空间不足。','ARK-2001');
-          for(const row of batch){row.sent=now();row.attempts++;active.set(row.file,row);}
+          for(const row of batch){
+            if(row.bad && fs.existsSync(row.file)){
+              L.plain(dir,true);
+              if(!E.sameChunk(row.bad.st,L.plainExact(row.file)))throw problem(3304);
+              if(row.existing){
+                const file=row.file+'.'+randomUUID()+'.bak';
+                fs.renameSync(row.file,file);
+                displaced.set(row.file,{file,st:L.plainExact(file)});
+                row.existing=false;
+              }else{
+                fs.unlinkSync(row.file);
+              }
+            }
+            row.bad=null;
+            row.sent=now();row.baseline=arrivals;row.attempts++;active.set(row.file,row);
+          }
           show(active.size);
-          await send(g,command(g,j.d,batch.map(row=>row.op)));
-        }else if(active.size && !completed && writes.size<4){
+          const sent=send(g,command(g,j.d,batch.map(row=>row.op)));
+          if(!probed)await sent;
+          else dispatch=Promise.resolve(sent).catch(e=>{writeFailure??=e;}).finally(()=>{dispatch=null;});
+        }else if(active.size && !completed && writes.size<slots){
           await sleep(poll);
           poll=Math.min(180,poll+20);
         }
       }
     }finally{
+      await dispatch;
       await Promise.all(writes);
+      for(const file of displaced.keys())restore(file);
     }
     if(writeFailure)throw writeFailure;
     await gate();
     for(const op of j.downloads.values()){
       if(++checked%64===0){await delay(0);await gate();}
-      if(!E.cached(g,j,op))throw problem(3304);
+      if(!E.cacheReady(g,j,op,stamps))throw problem(3304);
     }
   }
 }
-module.exports={problem,verifyUnchanged,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};
+module.exports={problem,optionalDlc,verifyUnchanged,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};

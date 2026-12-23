@@ -12,12 +12,15 @@ test('installation folder accepts Windows names while rejecting path escape and 
   for(const dir of ['方舟：生存飞升 (DLC) [本地]','Test..build & + #1','ÅRK! 🌊']) assert.equal(parse(dir).dir,dir);
   for(const dir of ['.','..','C:folder','a/b','..\\evil','abc.','x ','CON.txt','NUL','com1','lpt².log','a|b','bad*','a?b','a\x01'])assert.throws(()=>parse(dir),dir);
 });
-test('RAM policy uses spare memory above 512 MiB and can return to RAM before writes',async t=>{
+test('RAM policy keeps a small working set under pressure and can return to RAM before writes',async t=>{
   const mem=t.mock.method(os,'freemem',()=>10*GiB);
   const plan={files:[{filename:'a',ops:[{offset:0,len:1,type:'move',src:{file:'a',offset:1,len:1}},
     {offset:1,len:1,type:'move',src:{file:'a',offset:0,len:1}}]}]};
   assert.equal(S.estimate(plan).ramLimit,2*GiB);
   mem.mock.mockImplementation(()=>GiB);
+  assert.equal(S.estimate(plan).ramLimit,20*MiB);
+  assert.equal(S.estimate(plan).spill,0);
+  mem.mock.mockImplementation(()=>256*MiB);
   const j={plan,...S.estimate(plan)},p={jobs:[j],totals:{...S.summary([j]),reserve:2*GiB+j.spill}};
   assert.equal(j.spill,4096);
   mem.mock.mockImplementation(()=>10*GiB);
@@ -93,7 +96,7 @@ test('runtime spill follows a sudden memory drop, recycles space and returns to 
     const bytes=Buffer.from('test'),op={id:0,len:4,sha:L.sha(bytes)};
     store.put({op},bytes);
     assert.equal(store.memory,4);
-    free.mock.mockImplementation(()=>GiB);clock+=2000;
+    free.mock.mockImplementation(()=>256*MiB);clock+=2000;
     for(let i=1;i<=4;i++){
       const next={...op,id:i};
       store.put({op:next},bytes);

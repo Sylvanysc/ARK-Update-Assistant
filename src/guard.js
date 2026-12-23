@@ -1,7 +1,7 @@
 'use strict';
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const { plain, confined, check, system } = require('./local');
+const { plainExact, confined, check, system } = require('./local');
 const failure = '无法独占更新文件或写入保护已中断。请退出游戏、Steam 和占用文件的程序后重新检测。';
 
 // Node's ordinary Windows opens share write/delete. A single local worker
@@ -20,6 +20,7 @@ try {
     if (([IO.File]::GetAttributes($name) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {throw 'link'}
     $files.Add([IO.FileStream]::new($name,[IO.FileMode]::Open,[IO.FileAccess]::ReadWrite,[IO.FileShare]::Read,4096,[IO.FileOptions]::RandomAccess))
   }
+  $buffer=[byte[]]::new(1048576)
   while ($true) {
     $outStream.WriteByte(1)
     $outStream.Flush()
@@ -35,12 +36,57 @@ try {
     if ($id -lt 0 -or $id -ge $files.Count -or $pos -lt 0) {throw 'invalid index'}
     $file=$files[$id]
     if ($len -eq -1) { $file.SetLength($pos) }
+    elseif ($len -eq -4 -or $len -eq -5) {
+      if ($pos -lt 1 -or $pos -gt 16) {throw 'batch bounds'}
+      $size=$file.Length
+      $total=0
+      # Contiguous shifts use one sequential read and retain the scheduler's
+      # exact write direction. Irregular copies keep their individual offsets.
+      $blocks=1
+      $runs=$pos
+      if ($len -eq -5) { $blocks=[int]$pos; $runs=1 }
+      for ($k=0; $k -lt $runs; $k++) {
+        $from=$inputStream.ReadInt64()
+        $to=$inputStream.ReadInt64()
+        $count=$inputStream.ReadInt32()
+        $span=$count*$blocks
+        $total+=$span
+        if ($count -le 0 -or $total -gt 16777216 -or $from -lt 0 -or $to -lt 0 -or
+            $span -gt $size-$from -or $span -gt $size-$to -or
+            [Math]::Abs($from-$to) -lt $count) {throw 'copy bounds'}
+        if ($buffer.Length -lt $span) { $buffer=[byte[]]::new($span) }
+        $file.Position=$from
+        $read=0
+        while ($read -lt $span) {
+          $part=$file.Read($buffer,$read,$span-$read)
+          if ($part -eq 0) {throw 'short source'}
+          $read+=$part
+        }
+        if ([Math]::Abs($from-$to) -ge $span) {
+          $file.Position=$to
+          $file.Write($buffer,0,$span)
+        } else {
+          for ($i=0; $i -lt $blocks; $i++) {
+            $offset=$i*$count
+            if ($to -gt $from) { $offset=$span-$count-$offset }
+            $file.Position=$to+$offset
+            $file.Write($buffer,$offset,$count)
+          }
+        }
+      }
+      $file.Flush($false)
+    }
     else {
       if ($len -le 0 -or $len -gt 16777216 -or $pos+$len -gt $file.Length) {throw 'bounds'}
-      $data=$inputStream.ReadBytes($len)
-      if ($data.Length -ne $len) {throw 'truncated'}
+      if ($buffer.Length -lt $len) { $buffer=[byte[]]::new($len) }
+      $read=0
+      while ($read -lt $len) {
+        $part=$inputStream.BaseStream.Read($buffer,$read,$len-$read)
+        if ($part -eq 0) {throw 'truncated'}
+        $read+=$part
+      }
       $file.Position=$pos
-      $file.Write($data,0,$len)
+      $file.Write($buffer,0,$len)
       $file.Flush($false)
     }
     [void]$dirty.Add($id)
@@ -59,7 +105,7 @@ async function guardFiles(g, jobs) {
 async function guardPaths(names, base) {
   const index = new Map(names.map((p,i) => [p.toLowerCase(), i]));
   check(index.size === names.length && names.length > 0, failure);
-  const snapshot = names.map(p => plain(p));
+  const snapshot = names.map(p => plainExact(p));
   const ps = system(path.join('WindowsPowerShell', 'v1.0', 'powershell'));
   const child = spawn(ps, ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], {
     windowsHide: true, cwd: path.dirname(ps), stdio: ['pipe','pipe','ignore'],
@@ -103,7 +149,7 @@ async function guardPaths(names, base) {
   function validate() {
     checkAlive();
     names.forEach((p,i) => {
-      const st = plain(p);
+      const st = plainExact(p);
       check(st.dev === snapshot[i].dev && st.ino === snapshot[i].ino, failure);
     });
   }
@@ -113,7 +159,7 @@ async function guardPaths(names, base) {
     length.writeInt32LE(paths.length);
     await exchange(length, paths);
     validate();
-    names.forEach((p,i) => check(plain(p).size === snapshot[i].size, failure));
+    names.forEach((p,i) => check(plainExact(p).size === snapshot[i].size, failure));
   } catch (err) {
     abort();
     await closed;
@@ -128,6 +174,21 @@ async function guardPaths(names, base) {
     check: validate,
     truncate: (name, size) => exchange(header(id(name), size, -1)),
     write: (name, offset, buf) => exchange(header(id(name), offset, buf.length), buf),
+    copyBatch(name, ops) {
+      check(ops.length>0 && ops.length<=16, failure);
+      const first=ops[0], stride=first.src.offset>first.offset ? first.len : -first.len;
+      const contiguous=ops.length>1 && ops.every((o,i)=>o.len===first.len &&
+        o.src.offset===first.src.offset+i*stride && o.offset===first.offset+i*stride);
+      const runs=contiguous?[stride>0?first:ops.at(-1)]:ops;
+      const command = Buffer.alloc(16 + 20*runs.length);
+      header(id(name), ops.length, contiguous?-5:-4).copy(command);
+      for(const [i,o] of runs.entries()){
+        command.writeBigInt64LE(BigInt(o.src.offset),16+20*i);
+        command.writeBigInt64LE(BigInt(o.offset),24+20*i);
+        command.writeInt32LE(o.len,32+20*i);
+      }
+      return exchange(command);
+    },
     sync: () => exchange(header(0, 0, -2)),
     async close() {
       if (!lost && !child.stdin.destroyed) child.stdin.end(header(0,0,-3));

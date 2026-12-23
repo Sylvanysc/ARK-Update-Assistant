@@ -13,9 +13,11 @@ const unavailable = '无法在游戏盘准备临时缓存，请检查文件夹�
 
 function budget(resident = 0) {
   const free = os.freemem();
-  if (free <= 2 ** 31) return 0;
-  if (!Number.isFinite(free)) return 0;
-  return MiB * Math.max(0, Math.floor(((free + resident) / MiB - 2048) / 4));
+  if (!Number.isFinite(free) || free<=384*MiB) return 0;
+  // Small cycles should not force disk spills on otherwise usable PCs.
+  // Above the crossover retain the existing quarter-of-surplus policy.
+  const available=(free+resident)/MiB;
+  return MiB*Math.floor(Math.max((available-384)/32,(available-2048)/4));
 }
 
 // Simulate exactly the same lifetimes at review and at write time. Fixed size

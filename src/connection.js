@@ -460,7 +460,7 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
   const pools = new Map();
   async function load(node, d, hash) {
     const get = async () =>
-      (await timed(user.downloadChunk(d.owner, d.id, hash, { ...node.server }), 45000)).chunk;
+      (await timed(user.downloadChunk(d.owner, d.id, hash, { ...node.server }), 20000)).chunk;
     try {
       return await get();
     } catch (e) {
@@ -511,7 +511,16 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
     pool.busy=(pool.busy||0)+1;
     const start=now();
     try {
-      const buf=await load(node,d,hash);
+      let buf;
+      try { buf=await load(node,d,hash); }
+      catch(e) {
+        // steam-user checks the decrypted payload. Repair this hash once,
+        // without poisoning other transfers or changing the HTTP fallback.
+        if(e.message!=='Checksum mismatch' || pool.failure || user.cancelled?.())throw e;
+        const other=pool.nodes.find(n=>n!==node && !(n.retryAt>now()) && !n.probe);
+        report('数据块校验失败，正在重新下载该块。');
+        return await load(other||node,d,hash);
+      }
       if(pool.failure) throw pool.failure;
       if(bytes && epoch===pauseEpoch() && !paused()) {
         const rate=bytes/Math.max(1,now()-start);
@@ -621,9 +630,27 @@ function downloader(user, { report = () => {}, wait = delay, slowSwitch = true,
               return chunk;
             } finally {
               node.probe = null;
+              node.firstWait = null;
             }
           }
-          await node.probe;
+          // A cold primary can hold every other worker for its entire timeout.
+          // Try up to two more hosts with required hashes, never duplicate the
+          // pending one. Fast connections and manual single-host mode stay put.
+          if (generation<2 && slowSwitch && compressed && length && pool.nodes.length>generation+1) {
+            const probe=node.probe;
+            node.firstWait ??= Promise.race([probe.then(()=>false),delay(750).then(()=>true)]);
+            if (await node.firstWait) {
+              if (pool.failure) throw pool.failure;
+              if (user.cancelled?.()) throw Error('已取消任务，保留已下载的数据块。');
+              if (pool.cursor!==generation) continue;
+              if (node.probe===probe && !node.ready && !paused() && epoch===pauseEpoch()) {
+                pool.cursor++;
+                report('正在比较备用 HTTPS 下载节点。');
+                continue;
+              }
+              await probe;
+            }
+          } else await node.probe;
           if (user.cancelled?.()) throw Error('已取消任务，保留已下载的数据块。');
         }
         if (pool.failure) throw pool.failure;

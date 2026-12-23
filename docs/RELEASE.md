@@ -1,23 +1,25 @@
-## ARK 更新助手 v0.8.1 R2 · Windows x64
+## ARK 更新助手 v0.8.2 · Windows x64
 
-**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.1/ARK-Update-Assistant-v0.8.1-win-x64.zip)** · [中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1-r2/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1-r2/README.en.md)
+**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.2/ARK-Update-Assistant-v0.8.2-win-x64.zip)** · [SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.2/SHA256SUMS.txt) · [中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.2/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.2/README.en.md)
 
-- **减少下载等待**　发现首个缺块就开始请求。试下载通过后，Steam 可以在助手保存上一批数据时接收新请求。
-- **自动核实 54 和 566**　客户端模式下，如果已退出游戏、下载和暂存计数明确为零且暂存目录为空，助手会检查各内容库。发生变更的内容库中，目标清单仍要求的缺失文件可自动纳入下载和空间预算。安装状态不明或文件校验失败时仍需 Steam 修复。
-- **减少重复操作**　客户端模式选择「备份并确认更新」，校验通过即开始更新。取消选目录或备份失败都会留在确认页。已符合目标哈希、大小未变且没有其他文件依赖旧数据的文件会跳过重复写入。
+- **低内存下保持下载并发**　独立下载根据可用内存和数据块大小调整并发，减少可用内存约 1 GiB 时退到单路下载的情况。默认客户端模式仍由 Steam 管理网络连接。
+- **自动补齐坏块**　发现损坏的数据块时，助手会尝试单独重新获取。缓存写入后回读失败，会用已校验的数据重写一次。持续失败时停止，保留已通过校验的缓存。
+- **缩短无响应等待**　Steam 客户端首块完全没有返回时，三轮等待从合计约 135 秒缩短到约 40 秒。命令执行、暂停和磁盘操作另计。
+- **减少写入停顿**　连续搬移的块合并读取，可用内存低于 2 GiB 时提前刷盘。每组循环搬移所需的恢复副本全部准备好后，才开始改写这一组文件数据。
 
-**修订记录**　当前默认 ZIP 为 R2，界面显示 v0.8.1 R2。请先结束旧任务，解压到新目录。临时自签名，请核对 SHA256SUMS.txt。已完成模拟更新和中断恢复测试，未实测完整线上补丁，不能保证公网提速。
+**升级方法**　等旧版任务完成，把 ZIP 解压到新文件夹，运行 `ARK-Update-Assistant.exe`。更新前请备份存档。本版使用临时自签名证书，请核对下载包的 SHA-256，无需安装证书。
 
-[修订源码 ZIP](https://github.com/Sylvanysc/ARK-Update-Assistant/archive/refs/tags/v0.8.1-r2.zip) · [查看修订差异](https://github.com/Sylvanysc/ARK-Update-Assistant/compare/v0.8.1...v0.8.1-r2) · [首版说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.1/docs/RELEASE.md)
-
-保留原标签以供核对。GitHub 自动生成的 Source code 对应首版。带 R1 的附件用于存档，原 ZIP 的 SHA-256 为 `79804c66b8e53d168f0939dfb02caf40013fad046f3520bbea009fd0f3928d8a`。
+**测试范围**　已测试模拟下载、Windows 原地写入、坏块重试和中断恢复。未实测完整线上游戏补丁，实际速度取决于 Steam 节点、网络和磁盘负载。
 
 ## English
 
-- **Less waiting.** The first missing chunk starts the Steam request before the cache scan finishes. After the probe, the assistant can request more chunks while saving earlier results.
-- **Automatic checks for 54 and 566.** Client mode checks all depots when ARK is closed, Steam explicitly reports zero downloaded and staged bytes and the staging folder is empty. Missing files in changed depots that still belong to the target can be included in download and space estimates. Uncertain or damaged installations can still require Steam repair.
-- **Fewer steps.** In client mode, **Back up and confirm update** starts the update after backup verification. Cancelling the picker or failing a backup keeps the review open. The assistant skips rewriting same-size files matching the target hash when no other file needs their old data.
+- **Keep downloads moving with less available memory.** Independent downloads use available RAM and chunk sizes to adjust concurrency. This reduces unnecessary single-stream downloads around 1 GiB of free RAM. Steam still manages connections in the default client mode.
+- **Repair damaged chunks.** The assistant can request an affected chunk again. If a cache write fails verification, the assistant tries one rewrite from verified memory. Persistent failures stop the update and preserve verified downloads.
+- **Shorter waits for a missing first chunk.** When Steam returns no file, the three waits total about 40 seconds, down from about 135 seconds. Command execution, pauses and disk operations take additional time.
+- **Fewer write stalls.** The writer reads adjacent moves together and flushes earlier below 2 GiB of available RAM. Each group of cyclic moves waits for all its recovery copies before overwriting data.
 
-The default package is now **v0.8.1 R2**. Finish active tasks before extracting to a new folder. This build uses a temporary self-signed certificate. Check SHA256SUMS.txt. Simulated patches and recovery passed. A full live patch and real-world throughput remain unverified.
+Finish active tasks before extracting the ZIP to a new folder. Run `ARK-Update-Assistant.exe` and back up saves before patching. This community build uses a temporary self-signed certificate. Check the ZIP against SHA256SUMS.txt. No certificate installation is required.
 
-Use the [R2 source archive](https://github.com/Sylvanysc/ARK-Update-Assistant/archive/refs/tags/v0.8.1-r2.zip) for this revision. The original tag, automatic Source code links and R1 assets preserve the first build.
+Testing covered simulated downloads, in-place writes on Windows, damaged chunks and interrupted updates. A full live patch remains untested. Actual speed depends on Steam servers, the network and disk load.
+
+[查看与 v0.8.1 R2 的差异 / Compare with v0.8.1 R2](https://github.com/Sylvanysc/ARK-Update-Assistant/compare/v0.8.1-r2...v0.8.2)

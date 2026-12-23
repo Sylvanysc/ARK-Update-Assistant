@@ -25,10 +25,11 @@ function eligible(g, steamRunning=false, inspectLocked=false) {
     'Steam 已启动更新并锁定安装。请在下载页暂停 ARK，等待磁盘处理结束后重新检测。','ARK-1109');
   // 1556 lacks the UpdateRequired bit. Never infer an untouched transfer
   // from absent counters. The online plan still needs a fresh public target.
-  if (flags===1558 || flags===1556) {
+  if (flags===1558 || flags===1556 || flags===534) {
     check(!steamRunning,'Steam 已暂停更新。请保持暂停，完全退出 Steam 和游戏后重新检测。','ARK-1109');
-    check(flags!==1556 || g.emptyTransfer===true,
+    check(flags===1558 || g.emptyTransfer===true,
       '无法确认 Steam 尚未下载或暂存数据。请在 Steam 下载页检查进度，已有进度时请由 Steam 完成更新。','ARK-1109');
+    if(flags===534) require('./desktop').stable(g);
   } else {
     check(inspect || !(flags&16),'Steam 标记游戏数据已锁定，请在客户端检查安装状态。','ARK-1109');
   }

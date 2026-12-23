@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · **English**　|　ARK: Survival Ascended on Steam · Windows x64
 
-**[Download v0.8.1 R2 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.1/ARK-Update-Assistant-v0.8.1-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.8.1)
+**[Download v0.8.2 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.2/ARK-Update-Assistant-v0.8.2-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.8.2)
 
 Why does Steam need so much free space for a small download? Even a small patch can require room to rebuild a large game archive. ARK Update Assistant reuses data already on disk, downloads missing chunks and writes them back to existing files in place.
 
@@ -11,17 +11,16 @@ In the demo below, the assistant downloads **1.70 GiB** and writes **188 GiB** i
 ![v0.7.2 sample plan showing download, write and verification progress alongside free space and the recommended reserve](docs/guide-en-plan.png)
 
 > [!WARNING]
-> **Back up your saves first.** The assistant patches files in place without a complete rollback copy. Interruptions may require a Steam repair or a fresh download. We tested simulated downloads, patches and recovery in v0.8.1. A complete live patch has yet to be tested end to end.
+> **Back up your saves first.** The assistant patches files in place without a complete rollback copy. Interruptions may require a Steam repair or a fresh download. We tested simulated downloads, patches and recovery in v0.8.2. A complete live patch has yet to be tested end to end.
 
-## What’s new in v0.8.1 R2
+## What’s new in v0.8.2
 
 Finish any active update before extracting the new ZIP to a separate folder.
 
-- **Less waiting.** The first missing chunk starts the Steam request before the cache scan finishes. After the probe, the assistant can request more chunks while saving earlier results.
-- **Automatic checks for 54 and 566.** Client mode checks all depots when ARK is closed, Steam explicitly reports zero downloaded and staged bytes and the staging folder is empty. Missing files in changed depots that still belong to the target can be included in download and space estimates. Uncertain or damaged installations can still require Steam repair.
-- **Fewer steps.** In client mode, **Back up and confirm update** starts the update after backup verification. Cancelling the picker or failing a backup keeps the review open. The assistant skips rewriting same-size files matching the target hash when no other file needs their old data.
-- **Previous manifests.** Independent downloads can use an exact Steam cache match when a previous manifest is unavailable. The confirmation screen shows the source. The target still requires online verification.
-- **Independent sign-in.** Timeouts identify the QR request, phone approval, account sign-in or server connection. Only a transient error before displaying a QR code triggers one automatic retry.
+- **Keep downloads moving with less available memory.** Independent downloads use available RAM and chunk sizes to adjust concurrency. This reduces unnecessary single-stream downloads around 1 GiB of free RAM. Steam still manages connections in the default client mode.
+- **Repair damaged chunks.** The assistant can request an affected chunk again. If a cache write fails verification, the assistant tries one rewrite from verified memory. Persistent failures stop the update and preserve verified downloads.
+- **Shorter waits for a missing first chunk.** When Steam returns no file, the three waits total about 40 seconds, down from about 135 seconds. Command execution, pauses and disk operations take additional time.
+- **Fewer write stalls.** The writer reads adjacent moves together and flushes earlier below 2 GiB of available RAM. Each group of cyclic moves waits for all its recovery copies before overwriting data.
 
 ## Independent download settings
 
@@ -34,7 +33,7 @@ Steam manages its own connections in client mode. The proxy, concurrency and ser
 
 ## How updates work
 
-The assistant leaves 2 GiB of available RAM for the system and budgets a quarter of the remainder for temporary blocks, allocated on demand. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
+The independent downloader adjusts concurrency to available RAM and chunk sizes. Steam controls its own connections in client mode. The assistant retries damaged chunks before writing. During patching, it allocates temporary buffers on demand. With ample memory it uses a quarter of the amount above 2 GiB. Under pressure it can keep a smaller buffer in RAM, and at 384 MiB available or less it stores new cycle buffers on disk. Scheduling no longer rejects patches based on operation or dependency counts. Overflow is stored on the game drive and released on close. The disk margin ranges from 256 MiB to 2 GiB depending on patch size. A sudden drop in available RAM may require more temporary space. After an interruption, rescan and resume. Some blocks may need to be downloaded again.
 
 Client mode covers the base game and every installed DLC depot in the selected Steam record. No `.delta` file or separate purchase lookup is needed. Steam authorizes downloads. Missing required content stops the update.
 
@@ -69,7 +68,7 @@ Select **Try demo → Preview QR screen → Simulate approval → Simulate backu
 This build uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Run this command in PowerShell from the download folder and compare the result with `SHA256SUMS.txt` on the release page. If they differ, do not run the file.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.8.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.8.2-win-x64.zip -Algorithm SHA256
 ```
 
 You can also close ARK and use **Back up saves** without signing in. Each backup creates a separate `ARK-Saves-<timestamp>-<id>` folder with maps, characters, tribes, transfers, mod saves and settings from `ShooterGame\Saved`. Top-level caches, temporary files, logs and crash reports are skipped. The assistant checks SHA-256 hashes and records them in `backup.json`. This verifies that the copy matches its source. It cannot tell whether the original save loads in ARK.
@@ -121,7 +120,7 @@ Keep sign-in QR codes, verification codes, tokens, console links, saves, full co
 
 ## Technical reference
 
-[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.8.1 release notes](docs/RELEASE.md)
+[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.8.2 release notes](docs/RELEASE.md)
 
 <details>
 <summary>Disk space, file handling and local data</summary>
@@ -152,10 +151,10 @@ npm run audit:deps
 node tools/ui-test.js --local
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.8.1
+node tools/provenance.js dist/v0.8.2
 ```
 
-The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.8.1`.
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.8.2`.
 
 </details>
 

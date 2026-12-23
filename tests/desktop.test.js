@@ -117,14 +117,14 @@ test('stale recovery cannot restore a missing executable from unrelated data',as
   fs.unlinkSync(path.join(root,main));await run('scan');assert.equal(s.diagnostic.code,'ARK-3308');
   assert(!fs.existsSync(path.join(root,main)));
 });
-test('invalid result retries are bounded, and pre-existing corrupt data is left alone',async t=>{
+test('silent attempts are bounded and preserve pre-existing corrupt data',async t=>{
   const {get,content}=fixture(t);const {g,plan}=D.discover(get());let now=0,sends=0;
-  const options={authenticate:async()=>{},sleep:async()=>{now+=50000;},now:()=>now,send:async()=>{sends++;}};
+  const options={authenticate:async()=>{},sleep:async ms=>{now+=ms;},now:()=>now,send:async()=>{sends++;}};
   const run=()=>downloader(g,plan.jobs,()=>{},async()=>{},()=>{},options);
-  await assert.rejects(run,{code:'ARK-3304'});assert.equal(sends,3);
+  await assert.rejects(run,{code:'ARK-3304'});assert.equal(sends,3);assert(now>=30000 && now<42000,String(now));
   const old=path.join(content,'2399830_2399831_'+L.sha('XYZ')+'.chunk');
   fs.writeFileSync(old,'BAD');await assert.rejects(run,{code:'ARK-3304'});
-  assert.equal(fs.readFileSync(old,'utf8'),'BAD');assert.equal(sends,3);
+  assert.equal(fs.readFileSync(old,'utf8'),'BAD');assert.equal(sends,6);
 });
 
 
@@ -410,4 +410,250 @@ test('client restores a missing executable only with matching locked state and m
   await run('scan');assert.equal(s.phase,'ready',s.message);assert.equal(s.reconcile.missing,1);
   await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
   assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
+});
+
+function pendingMap(t){
+  const fixtureData=fixture(t);
+  const {text,file}=fixtureData;
+  const acf=text.replace('"TargetBuildID" "11"','"TargetBuildID" "10"')
+    .replace('"StateFlags" "518"','"StateFlags" "1044"')
+    .replace('"BytesDownloaded" "0" "BytesStaged" "0"',
+      '"BytesToDownload" "22081359360" "BytesDownloaded" "227373072" "BytesToStage" "25445261639" "BytesStaged" "88098271"')
+    .replace(/}$/, '"StagedDepots" { "4558490" { "manifest" "6511404043532284545" "size" "25445261639" "dlcappid" "4558490" } } '+
+      '"DlcDownloads" { "4558490" { "BytesToDownload" "22081359360" "BytesDownloaded" "227373072" } } }');
+  fs.writeFileSync(file,acf);
+  D.targets.mock.mockImplementation(()=>({build:'10',changed:[]}));
+  return {...fixtureData,acf};
+}
+test('optional Steam map in progress: report separately, never allow patch or change Steam progress',async t=>{
+  const {run,file,acf,s,action,sent}=pendingMap(t);
+  for(const flags of [1044,1052,1556]){
+    const input=acf.replace('"1044"','"'+flags+'"');
+    fs.writeFileSync(file,input);
+    await run('scan');
+    assert.equal(s.phase,'current',s.message);
+    assert.equal(s.install.optionalDlc.id,4558490);
+    assert.equal(s.install.optionalDlc.remaining,22081359360-227373072);
+    assert.equal(s.install.depots.length,3);
+    assert.throws(()=>action('start'));
+    assert.deepEqual(sent,[]);
+    assert.equal(fs.readFileSync(file,'utf8'),input);
+  }
+});
+test('ambiguous transfers, changed installed content and interrupted writes keep their safety checks',async t=>{
+  const {run,file,acf,s,get}=pendingMap(t);
+  for(const input of [acf.replace('"10"','"9"'),acf.replace('DlcDownloads','Unknown'),
+      acf.replace('22081359360','22081359361'),acf.replaceAll('4558490','2849450'),
+      acf.replace('25445261639','25445261640'),acf.replace('"1044"','"1046"')]){
+    fs.writeFileSync(file,input);await run('scan');
+    assert.equal(s.diagnostic?.code,'ARK-1109',s.message);
+    assert(!s.install.optionalDlc);
+  }
+  fs.writeFileSync(file,acf);
+  assert(!D.optionalDlc({...get(),interrupted:true},s.catalog));
+  D.targets.mock.mockImplementationOnce(()=>({build:'10',changed:[{id:2399831}]}));
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');
+});
+test('installed Dragontopia updates through the Steam client transport and commits its new manifest',async t=>{
+  const {root,store,run,file,s,sent}=fixture(t,true);
+  fs.writeFileSync(file,fs.readFileSync(file,'utf8').replaceAll('9999999','4558490'));
+  for(const gid of [102,202]){
+    const m=JSON.parse(fs.readFileSync(path.join(store,'9999999_'+gid+'.manifest')));
+    m.depot_id=4558490;
+    fs.writeFileSync(path.join(store,'4558490_'+gid+'.manifest'),JSON.stringify(m));
+  }
+  await run('scan');assert.equal(s.phase,'ready',s.message);
+  await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert(sent.includes(4558490));
+  assert.equal(fs.readFileSync(path.join(root,'unknown.bin'),'utf8'),'RST');
+  assert.equal(L.parse(fs.readFileSync(file,'utf8')).depots.find(d=>d.id===4558490).old,'202');
+});
+
+test('566 accepts a zero-byte Steam placeholder but rejects a non-empty local file',async t=>{
+  const {root,s,run,store}=missingState(t,566);
+  const filename='StagedBuild_ShooterGame.ini';
+  for(const gid of [100,200]){
+    const p=path.join(store,'2399831_'+gid+'.manifest'),m=JSON.parse(fs.readFileSync(p));
+    m.files.push({filename,size:0,sha_content:'0'.repeat(40),chunks:[]});
+    fs.writeFileSync(p,JSON.stringify(m));
+  }
+  fs.writeFileSync(path.join(root,filename),'x');
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-4001');
+  fs.writeFileSync(path.join(root,filename),'');
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+});
+test('534 only allows a paused, untouched Steam client transfer with stable staging',async t=>{
+  const {s,run,file}=missingState(t,534);
+  await run('scan');assert.equal(s.phase,'ready',s.message);
+  const initial=fs.readFileSync(file,'utf8');
+  fs.writeFileSync(file,initial.replace('"BytesStaged" "0"','"BytesStaged" "1"'));
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');
+  fs.writeFileSync(file,initial);
+  const stage=path.join(path.dirname(file),'downloading','2399830');
+  fs.mkdirSync(stage,{recursive:true});fs.writeFileSync(path.join(stage,'pending'),'data');
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-3303');
+});
+
+test('new Steam files move to same-volume cache, existing Steam files stay untouched',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0];
+  const data=Buffer.from('new'),sha=L.sha(data),op={sha,file:'x',len:3,compressed:2};
+  const job={d,downloads:new Map([[sha,op]])};
+  const src=path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk'),dest=E.cacheFile(g,job,op);
+  let ino;
+  const run=()=>downloader(g,[job],()=>{},async()=>{},()=>{},{authenticate:async()=>{},send:async()=>{
+    fs.writeFileSync(src,data);ino=fs.statSync(src,{bigint:true}).ino;
+  }});
+  await run();
+  assert(!fs.existsSync(src));assert.equal(fs.statSync(dest,{bigint:true}).ino,ino);assert.deepEqual(E.cached(g,job,op),data);
+  fs.unlinkSync(dest);fs.writeFileSync(src,data);
+  await run();assert.deepEqual(fs.readFileSync(src),data);
+  assert.notEqual(fs.statSync(src,{bigint:true}).ino,fs.statSync(dest,{bigint:true}).ino);
+});
+test('warm cache is read once and late changes are still detected before patching',async t=>{
+  const {get}=fixture(t),g=get(),d=g.depots[0];
+  const data=Buffer.from('new'),sha=L.sha(data),op={sha,file:'x',len:3,compressed:2};
+  const job={d,downloads:new Map([[sha,op]])},dest=E.cacheFile(g,job,op);
+  L.folder(path.dirname(dest));fs.writeFileSync(dest,data);
+  const read=fs.readFileSync;let reads=0;
+  t.mock.method(fs,'readFileSync',(file,...args)=>{if(file===dest)reads++;return read(file,...args);});
+  const run=step=>downloader(g,[job],step,async()=>{},()=>{},{send:()=>assert.fail()});
+  await run(()=>{});assert.equal(reads,1);
+  await assert.rejects(run(()=>{fs.unlinkSync(dest);fs.writeFileSync(dest,'bad');}),{code:'ARK-3304'});
+});
+test('Steam retries a single lost delivery early without repeating successful blocks',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),files=new Map();
+  for(let i=0;i<32;i++){
+    const data=Buffer.alloc(256,i),sha=L.sha(data);
+    files.set(sha,data);downloads.set(sha,{sha,file:'large',compressed:128,len:256});
+  }
+  let now=0,lost,repeat=0;
+  const sent=new Set();
+  await downloader(g,[{d,downloads}],()=>{},async()=>{},()=>{},{
+    now:()=>now,authenticate:async()=>{},sleep:async ms=>{now+=ms;},
+    send:async(_,args)=>{
+      for(let k=7;k<args.length;k+=4){
+        const hash=args[k];
+        if(sent.has(hash)){assert.equal(hash,lost);repeat++;}
+        sent.add(hash);
+        if(!lost&&sent.size===2){lost=hash;continue;}
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+hash+'.chunk'),files.get(hash));
+      }
+    }
+  });
+  assert.equal(repeat,1);assert.equal(sent.size,32);assert(now<15000,'single missing block waited '+now);
+});
+
+test('Steam can collect chunks during client command completion without overlapping two commands',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),files=new Map();
+  for(let i=0;i<21;i++){
+    const data=Buffer.alloc(256,i),sha=L.sha(data);
+    files.set(sha,data);downloads.set(sha,{sha,file:'large',compressed:128,len:256});
+  }
+  let sending=false,overlap=false,done=0,commands=0;
+  const store=E.storeChunk;
+  t.mock.method(E,'storeChunk',async(...args)=>{
+    if(sending && commands===2)overlap=true;
+    return store(...args);
+  });
+  await downloader(g,[{downloads,d}],n=>done+=n,async()=>{},()=>{},{
+    authenticate:async()=>{},send:async(_,args)=>{
+      assert(!sending);sending=true;commands++;
+      await new Promise(r=>setTimeout(r,4));
+      for(let k=7;k<args.length;k+=4){
+        const sha=args[k];
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk'),files.get(sha));
+      }
+      await new Promise(r=>setTimeout(r,45));sending=false;
+    }
+  });
+  assert(overlap);assert(!sending);assert.equal(done,128*21);
+});
+test('a failed Steam dispatch drains pending cache work and never reports success',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map();
+  for(const data of [Buffer.from('a'),Buffer.from('b')]){
+    const sha=L.sha(data);downloads.set(sha,{sha,file:'large',compressed:1,len:1});
+  }
+  let n=0;
+  await assert.rejects(downloader(g,[{downloads,d}],()=>{},async()=>{},()=>{},{
+    authenticate:async()=>{},send:async(_,args)=>{
+      fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+args[7]+'.chunk'),n++?'b':'a');
+      if(n===2){await new Promise(r=>setTimeout(r,20));throw Error('late failure');}
+    }
+  }),/late failure/);
+  assert.equal(n,2);
+});
+
+test('client stops on corrupt fresh data before reporting any verified progress',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],data=Buffer.alloc(2**20,42),sha=L.sha(data);
+  const op={sha,len:data.length,compressed:123,file:'test'},job={d,downloads:new Map([[sha,op]])};
+  const store=E.storeChunk;
+  t.mock.method(E,'storeChunk',async(...args)=>{
+    const moved=await store(...args);
+    fs.writeFileSync(args[0],Buffer.alloc(data.length));
+    return moved;
+  });
+  let done=0;
+  await assert.rejects(downloader(g,[job],n=>done+=n,async()=>{},()=>{},{
+    authenticate:async()=>{},send:async()=>fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk'),data),
+  }),{code:'ARK-3304'});
+  assert.equal(done,0);
+});
+
+test('bad Steam results are replaced on demand and a valid cache survives a later retry',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0];
+  for(const initial of ['BAD','X',null]){
+    const data=Buffer.from(initial==='BAD'?'XYZ':initial==='X'?'ABC':'123'),sha=L.sha(data);
+    const op={sha,len:3,compressed:2},j={d,downloads:new Map([[sha,op]])};
+    const file=path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk');
+    if(initial)fs.writeFileSync(file,initial);
+    let now=0,sent=0,total=0;
+    const options={now:()=>now,sleep:async ms=>{now+=ms;},authenticate:async()=>{},send:async()=>{
+      assert(!fs.existsSync(file));
+      sent++;fs.writeFileSync(file,!initial && sent===1?'BAD':data);
+    }};
+    await downloader(g,[j],n=>total+=n,async()=>{},()=>{},options);
+    assert.deepEqual(E.cached(g,j,op),data);assert.equal(total,2);
+    assert.equal(sent,initial?1:2);assert(now<10000);
+    await downloader(g,[j],()=>{},async()=>{},()=>{},{...options,send:assert.fail});
+  }
+});
+test('a partial Steam file that finishes during the grace period is not replaced',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],sha=L.sha('XYZ');
+  const op={sha,len:3,compressed:2},j={d,downloads:new Map([[sha,op]])};
+  const file=path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk');
+  fs.writeFileSync(file,'X');let now=0;
+  await downloader(g,[j],()=>{},async()=>{},()=>{},{now:()=>now,send:assert.fail,
+    sleep:async ms=>{now+=ms;if(now>=200)fs.writeFileSync(file,'XYZ');}});
+  assert.equal(fs.readFileSync(file,'utf8'),'XYZ');
+});
+
+test('a persistent bad client payload stops after three commands without progress',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],sha=L.sha('XYZ');
+  const op={sha,len:3,compressed:2},j={d,downloads:new Map([[sha,op]])};
+  const file=path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk');
+  let now=0,calls=0;
+  await assert.rejects(downloader(g,[j],assert.fail,async()=>{},()=>{},{
+    now:()=>now,sleep:async ms=>{now+=ms;},authenticate:async()=>{},send:async()=>{
+      calls++;fs.writeFileSync(file,'BAD');
+    }
+  }),{code:'ARK-3304'});
+  assert.equal(calls,3);assert.equal(E.cached(g,j,op),null);
+});
+test('a single Steam cache readback fault is repaired from memory without a second request',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],sha=L.sha('XYZ');
+  const op={sha,len:3,compressed:2},j={d,downloads:new Map([[sha,op]])};
+  const file=path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk');
+  let calls=0,writes=0,total=0;
+  const store=E.storeChunk;
+  t.mock.method(E,'storeChunk',async(...args)=>{
+    const moved=await store(...args);
+    if(!writes++)fs.writeFileSync(args[0],'BAD');
+    return moved;
+  });
+  await downloader(g,[j],n=>total+=n,async()=>{},()=>{},{
+    authenticate:async()=>{},send:async()=>{calls++;fs.writeFileSync(file,'XYZ');}
+  });
+  assert.deepEqual([calls,writes,total],[1,2,2]);
+  assert.equal(E.cached(g,j,op).toString(),'XYZ');
 });

@@ -55,7 +55,9 @@ test('large reordering that used to exceed 128 MiB plans under both low and high
   const [old,next]=shuffled(4096,MiB);
   const mem=t.mock.method(os,'freemem',()=>2*GiB);
   const low=E.makeJob(d,old,next);
-  assert(low.peak>128*MiB);assert.equal(low.ramPeak,0);assert(low.spill>=low.peak);
+  assert(low.peak>128*MiB);assert.equal(low.ramLimit,52*MiB);
+  assert(low.ramPeak>low.ramLimit-MiB && low.ramPeak<=low.ramLimit);
+  assert(low.spill>=low.peak-low.ramPeak);
   mem.mock.mockImplementation(()=>3.5*GiB);
   const medium=E.makeJob(d,old,next);
   assert(medium.ramPeak>128*MiB && medium.ramPeak<=384*MiB);

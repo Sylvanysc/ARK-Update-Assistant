@@ -18,6 +18,13 @@ function fingerprint(m) {
   return h.digest('hex');
 }
 
+// Some Steam manifests use a zero sentinel for empty files. Preserve the
+// original manifest for identity and recovery, normalize only file comparisons.
+function fileForPatch(f) {
+  if (f.size===0 && f.chunks.length===0 && f.sha_content==='0'.repeat(40))
+    return {...f,sha_content:'da39a3ee5e6b4b0d3255bfef95601890afd80709'};
+  return f;
+}
 function loadManifest(file) {
   if (fs.statSync(file).size > 128 * 1024 ** 2)
     failLimit('ARK-1106','本地清单大于 128 MiB，超过解析上限。请使用 Steam 更新。');
@@ -212,4 +219,4 @@ function schedule(plan, limit = Infinity) {
   return { steps, stashBytes, peak, ops };
 }
 
-module.exports = { fingerprint, normalize, loadManifest, buildPlan, schedule };
+module.exports = { fileForPatch, fingerprint, normalize, loadManifest, buildPlan, schedule };

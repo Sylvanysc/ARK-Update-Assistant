@@ -3,6 +3,10 @@
 // Chinese source strings are the stable keys for both the UI and the update engine.
 // Keep the engine's original diagnostic text intact for classification and retries.
 const english = Object.freeze({
+  "本体和已安装内容与本机 Steam 记录一致。可在 Steam 管理新增 DLC。": "The game and installed content match local Steam records. Manage new DLC in Steam.",
+  "仅有新增 DLC 待安装": "Only new DLC is pending",
+  "剩余下载": "Download remaining",
+  "Steam 待安装": "Pending in Steam",
   "正在检查 Steam 标记异常的安装，核对未变更文件。": "Checking unchanged files in the installation flagged by Steam.",
   "备份并确认更新": "Back up and confirm update",
   "Steam 标记缺失，助手将核验所有内容库并补齐可恢复的文件。待补文件数": "Steam reports missing files. The assistant will verify every depot and restore eligible files. Files to restore",
@@ -63,6 +67,7 @@ const english = Object.freeze({
   "请选择有效的下载线路。": "Choose a valid download route.",
   "登录和清单仍按上方设置连接。启用后，Steam 下载节点可看到直连 IP。": "Sign-in and manifests use the route above. When enabled, Steam download servers can see your direct IP address.",
   "建议先用自动模式。自定义可输入正整数，内存紧张时会降低实际并发。": "Start with Auto or enter a positive integer. Low memory can reduce concurrency.",
+  "数据块校验失败，正在重新下载该块。": "Chunk verification failed. Downloading this chunk again.",
   "正在比较备用 HTTPS 下载节点。": "Comparing an alternate HTTPS server.",
   "已启用多节点并行下载。": "Downloading from multiple CDN servers.",
   "自动模式按网速和重试情况调整。内存不足时也会降低手动并发。持续低速时，仅切换到明显更快的 HTTPS 节点。": "Auto adjusts to throughput and retries. Low memory can reduce manual limits too. If speeds stay low, switch only to a noticeably faster HTTPS server.",

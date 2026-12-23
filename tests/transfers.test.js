@@ -93,7 +93,7 @@ test('automatic and custom windows can exceed 16 on a healthy link',async t=>{
   assert.equal((await simulate(t,{parallel:37},80,80)).peak,37);
 });
 test('critical memory pressure still bounds manual requests',async t=>{
-  assert.equal((await simulate(t,{parallel:16},10,10,1.2)).peak,1);
+  assert.equal((await simulate(t,{parallel:16},10,10,0.2)).peak,1);
 });
 function cdn({enabled=true,primary=4000,alternative=300,invalid=false,failure,onlyOne=false}={}){
   let time=0, epoch=0;
@@ -174,4 +174,89 @@ test('1109 distinguishes invalid metadata, paused residuals and unsafe Steam ope
   }
   assert.throws(()=>eligible({...g,flags:4,build:'0'}),/版本号/);
   assert.throws(()=>eligible({...g,flags:4,depots:[{...d,old:'0'}]}),/内容库/);
+});
+
+test('a stalled initial probe cannot hold the whole queue when another HTTPS host is available',async()=>{
+  const servers=['first','next'].map(id=>({Host:id+'.example.invalid',https_support:'mandatory'}));
+  const data=Array.from({length:5},(_,k)=>Buffer.alloc(128,k)),byHash=new Map(data.map(b=>[L.sha(b),b]));
+  let release;const held=new Promise(r=>{release=r;}),calls=[];
+  const fetch=net.downloader({
+    getContentServers:async()=>({servers}),
+    downloadChunk:async(app,id,hash,server)=>{
+      calls.push([hash,server.Host]);
+      if(server.Host===servers[0].Host)await held;
+      return {chunk:byHash.get(hash)};
+    }
+  });
+  const tasks=data.map(b=>fetch(d,L.sha(b),b.length,noop,128));
+  let beforeRelease;
+  try{
+    await Promise.race([Promise.all(tasks.slice(1)),new Promise(r=>setTimeout(r,1500))]);
+    beforeRelease=calls.length;
+  }finally{release();}
+  assert.deepEqual(await Promise.all(tasks),data);
+  assert.equal(beforeRelease,5);
+  assert.equal(calls.filter(row=>row[1]===servers[0].Host).length,1);
+  assert.equal(new Set(calls.map(row=>row[0])).size,calls.length);
+});
+
+test('two stalled initial probes allow a third healthy HTTPS node to serve remaining distinct chunks',async()=>{
+  const servers=['a','b','c'].map(id=>({Host:id+'.example.invalid',https_support:'mandatory'}));
+  const data=Array.from({length:7},(_,k)=>Buffer.alloc(128,k)),map=new Map(data.map(b=>[L.sha(b),b]));
+  let release;const held=new Promise(r=>{release=r;}),calls=[];
+  const fetch=net.downloader({getContentServers:async()=>({servers}),
+    downloadChunk:async(app,id,hash,server)=>{
+      calls.push([hash,server.Host]);
+      if(server.Host!==servers[2].Host)await held;
+      return {chunk:map.get(hash)};
+    }});
+  const tasks=data.map(b=>fetch(d,L.sha(b),b.length,noop,b.length));
+  let early,timer;
+  try{
+    await Promise.race([Promise.all(tasks.slice(2)),new Promise(r=>{timer=setTimeout(r,3000);})]);
+    early=calls.length;
+  }finally{clearTimeout(timer);release();}
+  assert.deepEqual(await Promise.all(tasks),data);
+  assert.equal(early,data.length);assert.equal(new Set(calls.map(row=>row[0])).size,calls.length);
+});
+
+test('fresh independent chunks are checked during transfer, including changes after the last progress event',async t=>{
+  const work=temp(t),g={work},data=Buffer.alloc(MiB,7),sha=L.sha(data);
+  const op={sha,len:data.length,compressed:MiB},job={d,downloads:new Map([[sha,op]])};
+  const file=E.cacheFile(g,job,op);
+  let last=false,tailReads=0;
+  const read=fs.readFileSync;
+  t.mock.method(fs,'readFileSync',(name,...args)=>{if(last&&name===file)tailReads++;return read(name,...args);});
+  await E.prefetch(g,[job],async()=>data,n=>{if(n)last=true;},noop);
+  assert.equal(tailReads,0);
+  fs.unlinkSync(file);
+  await assert.rejects(E.prefetch(g,[job],async()=>data,n=>{
+    if(n){fs.unlinkSync(file);fs.writeFileSync(file,Buffer.alloc(MiB));}
+  },noop),/缓存损坏/);
+});
+
+test('memory budget scales with chunk size and does not serialize normal 1 GiB transfers',async t=>{
+  assert.equal((await simulate(t,{parallel:12},10,10,1)).peak,12);
+  assert(E.transferCapacity(MiB,MiB,512*MiB)>=8);
+  assert(E.transferCapacity(16*MiB,16*MiB,512*MiB)<=2);
+  assert.equal(E.transferCapacity(MiB,MiB,200*MiB),1);
+});
+test('repair an invalid download and a transient store fault without double counting',async t=>{
+  const g={work:temp(t)},data=Buffer.alloc(MiB,9),sha=L.sha(data);
+  const op={sha,len:MiB,compressed:123},job={d,downloads:new Map([[sha,op]])};
+  let calls=0,stores=0,total=0;
+  await E.prefetch(g,[job],async()=>++calls===1?Buffer.alloc(MiB):data,n=>total+=n,noop,noop,{
+    storeChunk:(file,b)=>E.storeChunk(file,++stores===1?Buffer.alloc(MiB):b)
+  });
+  assert.deepEqual([calls,stores,total],[2,2,123]);assert(E.cached(g,job,op));
+});
+test('a Steam checksum rejection retries the affected hash over another HTTPS node',async()=>{
+  const data=Buffer.from('xyz'),sha=L.sha(data),calls=[];
+  const servers=['a','b'].map(v=>({Host:v+'.example.invalid',https_support:'mandatory'}));
+  const get=net.downloader({getContentServers:async()=>({servers}),downloadChunk:async(a,id,h,s)=>{
+    calls.push(s.Host);if(calls.length===1)throw Error('Checksum mismatch');
+    return {chunk:data};
+  }},{wait:noop});
+  assert.deepEqual(await get(d,sha,data.length),data);
+  assert.equal(new Set(calls).size,2);
 });
