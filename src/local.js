@@ -41,6 +41,24 @@ function openSteam() {
     stdio: 'ignore',
   }).unref();
 }
+// Only consume paused entries matching the exact target. Preserve new DLC queues.
+const stagedSection=/"StagedDepots"\s*\{((?:[^{}]|\{[^{}]*\})*)\}/i;
+function matchesStaged(g,changes){
+  if(/"DlcDownloads"\s*\{\s*"/i.test(g.text))return false;
+  const hits=g.text.match(/"StagedDepots"/ig);
+  if(!hits)return true;
+  const block=g.text.match(stagedSection);
+  if(hits.length!==1 || !block)return false;
+  const expected=new Map(g.depots.map(d=>[d.id,d.old]));
+  for(const d of changes)expected.set(d.id,d.target);
+  let valid=true;
+  const rest=block[1].replace(/"(\d+)"\s*\{([^{}]*)\}/g,(_,id,fields)=>{
+    const gids=[...fields.matchAll(/"manifest"\s*"(\d+)"/gi)];
+    if(gids.length!==1 || expected.get(+id)!==gids[0][1])valid=false;
+    expected.delete(+id);return '';
+  });
+  return valid && !rest.trim();
+}
 function parse(text) {
   const get = (key, raw = text) => raw.match(new RegExp('"' + key + '"\\s+"([^"]*)"', 'i'))?.[1];
   check(get('appid') === String(APP), '清单不属于 ARK');
@@ -82,6 +100,7 @@ function parse(text) {
     depots,
     branch,
     flags,
+    downloadedBytes: /^\d+$/.test(get('BytesDownloaded')) ? Number(get('BytesDownloaded')) : null,
     emptyTransfer: get('BytesDownloaded') === '0' && get('BytesStaged') === '0',
     size: Number(get('SizeOnDisk')),
     stagedBytes: Number(get('BytesStaged') || 0),
@@ -142,7 +161,7 @@ function locate({steam: override, selected, report = {}, repair = false} = {}) {
       }
     }
     const missingExe=!fs.existsSync(exe);
-    const repairable=repair && [54,566].includes(meta.flags) && meta.emptyTransfer && fs.existsSync(path.dirname(exe));
+    const repairable=repair && (meta.flags&4) && !(meta.flags&(1|8|2048)) && (meta.emptyTransfer || (meta.flags&512 && meta.pending)) && fs.existsSync(path.dirname(exe));
     if(missingExe&&!interrupted&&!repairable){
       if(fs.existsSync(root))report.missingExe=true;
       return;
@@ -240,6 +259,7 @@ function atomic(file, buf) {
   }
 }
 module.exports = {
+  matchesStaged, stagedSection,
   APP,
   parse,
   locate,

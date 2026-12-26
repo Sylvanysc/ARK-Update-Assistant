@@ -12,7 +12,7 @@ const add = (items, map) => items.reduce((t, v) => t + map(v), 0);
 const files = (m) => m.files.filter((f) => !(f.flags & 64));
 const layoutOps = require('./layout');
 const fail = '清单包含路径冲突或不支持的文件类型，请使用 Steam 更新。';
-function makeJob(d, oldM, newM) {
+function makeJob(d, oldM, newM, repairs) {
   const old = files(oldM).map(fileForPatch),
     next = files(newM).map(fileForPatch),
     map = new Map(old.map((f) => [f.filename.toLowerCase(), f]));
@@ -45,13 +45,14 @@ function makeJob(d, oldM, newM) {
   const targets = new Map(next.map(f => [f.filename, f.sha_content]));
   const { layout, retained, existing } = layoutOps.classify(old, next);
   // No in-place instruction may depend on a source that could already be moved on restart.
-  const plan = buildPlan({files: retained}, {files: existing});
+  const plan = buildPlan({files: retained}, {files: existing}, repairs);
   check(!plan.deleted.length, fail);
   const downloads = new Map();
   for (const row of layout) if (row.kind === 'added')
     for (const op of row.ops) downloads.set(op.sha, { ...op, file: row.to });
   for (const f of plan.files) {
-    f.previous = map.get(f.filename.toLowerCase()).sha_content;
+    const repaired=repairs?.get(f.filename);
+    f.previous = repaired?.actual ?? map.get(f.filename.toLowerCase()).sha_content;
     f.expected = targets.get(f.filename);
     check(
       [f.previous, f.expected].every((h) => /^[a-f0-9]{40}$/.test(h)),
@@ -73,7 +74,7 @@ function makeJob(d, oldM, newM) {
   };
   // Check the complete graph before any modification, including later depots.
   const estimate = scratch.estimate(plan);
-  return { d, plan, layout, ownership: [...new Set([...old, ...next].map(f => f.filename.toLowerCase()))], ...estimate, sourceHash: fingerprint(oldM), targetHash: fingerprint(newM), downloads, counts, size: add(next, (f) => f.size) };
+  return { d, manifests:{oldM,newM}, plan, layout, ownership: [...new Set([...old, ...next].map(f => f.filename.toLowerCase()))], ...estimate, sourceHash: fingerprint(oldM), targetHash: fingerprint(newM), downloads, counts, size: add(next, (f) => f.size) };
 }
 function diskMargin({patch,cache,grow}) {
   const MiB = 2 ** 20;
@@ -184,7 +185,7 @@ function checkRecovery(g) {
 }
 function identityOf({jobs,witnesses}) {
   return JSON.stringify(layoutOps.manifestChecks(jobs,witnesses)
-    .map(j=>[j.d.id,j.d.old,j.d.target,j.sourceHash,j.targetHash,...(j.restored?.length?[j.restored]:[])]));
+    .map(j=>[j.d.id,j.d.old,j.d.target,j.sourceHash,j.targetHash,...(j.rebuilt?.length?[j.restored||[],j.rebuilt]:j.restored?.length?[j.restored]:[])]));
 }
 // Accounting never authorizes a write. Recovery still validates the plan,
 // authenticates manifests and checks all final hashes before commit.
@@ -262,7 +263,10 @@ async function verifyOld(g, jobs, step, guard) {
   for (const j of jobs)
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
-      const actual=await digest(p, (n) => step?.(n, j.d, f.filename));
+      // The pre-download audit is reusable only for the very same NTFS file under guard.
+      const same=guard && f.checked && sameChunk(f.checked,plainExact(p));
+      const actual=same?f.previous:await digest(p, (n) => step?.(n, j.d, f.filename));
+      if(same)step?.(f.oldSize,j.d,f.filename);
       f.complete=false;
       if(actual===f.previous)continue;
       // A partial Steam update may have installed a whole target file already.
@@ -395,6 +399,24 @@ function transferCapacity(decoded,compressed,free=os.freemem()) {
 
 // Use verified network completions, not individual latency or local cache hits.
 // Multiple workers may have waited for the very same initial server probe.
+async function stagedBlock(g,op){
+  // Read only the exact target range of a regular file under this app's
+  // staging directory. Holes, short files and stale bytes are cache misses.
+  if(!g.partial || !Number.isSafeInteger(op.offset) || op.offset<0)return;
+  const file=confined(path.join(g.apps,'downloading','2399830'),op.file);
+  let handle;
+  try{
+    if(!fs.existsSync(file))return;
+    const expected=plainExact(file);
+    if(expected.size<BigInt(op.offset+op.len))return;
+    handle=await fs.promises.open(file,'r');
+    if(!sameChunk(expected,await handle.stat({bigint:true})))return;
+    const b=await readAt(handle,op.offset,op.len);
+    if(b.length===op.len && sha(b)===op.sha)return b;
+  }catch(e){
+    if(!['ENOENT','EBUSY','EACCES','EPERM'].includes(e.code))throw e;
+  }finally{await handle?.close()}
+}
 async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, options={}) {
   const manual=options.parallel || 0, now=options.now || (()=>performance.now());
   for (const j of jobs) {
@@ -448,7 +470,8 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       if (!cached(g,j,op,stamps)) {
         let retried=false;
         const request=()=>fetch(j.d,op.sha,op.len,()=>{retried=true;},op.compressed);
-        let buf=await request();
+        const local=g.partial && await stagedBlock(g,op);
+        let buf=local || await request();
         if(buf?.length!==op.len || sha(buf)!==op.sha){
           await gate();
           if(error)return;
@@ -456,8 +479,10 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
           buf=await request();
           check(buf?.length===op.len && sha(buf)===op.sha,'下载块校验失败');
         }
-        received=op.compressed;
-        sample(received,retried);
+        if(!local){
+          received=op.compressed;
+          sample(received,retried);
+        }else options.onStage?.(op.len);
         // Network slots are independent of queued flushes. Apply disk backpressure
         // at one window of pending writes and await every write on cancellation.
         writing++;
@@ -595,7 +620,13 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
         prepared.set(op,protect(op).then(data=>({data}),error=>({error})));
       }
     }
-    let ahead;
+    const ahead=new Map(), smallBlock=256*1024;
+    function readCached(op){
+      if(!ahead.has(op))return cached(g,j,op);
+      const bytes=ahead.get(op);
+      ahead.delete(op);
+      return bytes;
+    }
     const canMove = ({op:o,stash,fromStash}) => !stash && !fromStash && o.type==='move' &&
       o.src.file.toLowerCase()===o.file && o.src.len===o.len && Math.abs(o.src.offset-o.offset)>=o.len;
     for (let index=0;index<steps.length;index++) {
@@ -649,8 +680,7 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       }
       let b;
       if (o.type === 'download') {
-        b = ahead?.op===o ? ahead.bytes : cached(g,j,o);
-        ahead=undefined;
+        b=readCached(o);
       }
       else if (s.fromStash) b = stash.take(o);
       else {
@@ -665,19 +695,42 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       }
       await checkpoint(0);
       if(overlap&&!s.fromStash)await journal?.protect(o,b);
-      // Start one verified cache read during the previous pipe write.
-      // Do not read across a stash, recovery step or file boundary.
+      // One header and acknowledgement per adjacent run. Stream the buffers
+      // without copying them to a second, concatenated Node allocation.
+      let payload=b,bytes=b.length;
+      if(direct && o.type==='download' && b.length<=smallBlock && os.freemem()>=512*1024**2){
+        while(index+1<steps.length && (!Array.isArray(payload)||payload.length<16)){
+          const {op,stash}=steps[index+1];
+          if(stash || op.type!=='download' || op.len>smallBlock || op.file!==o.file ||
+             op.offset!==o.offset+bytes || bytes+op.len>4*1024**2)break;
+          const block=readCached(op);
+          if(!block)break;
+          if(payload===b)payload=[b];
+          payload.push(block);bytes+=block.length;index++;
+        }
+      }
+      // Read at most one more contiguous run while the worker drains this
+      // request. Keep per-chunk hashes and never prefetch across a barrier.
       const next=steps[index+1];
-      const pending=writer.write(o.file,o.offset,b);
+      const pending=writer.write(o.file,o.offset,payload);
       try {
         if(direct && next && !next.stash && next.op.type==='download' &&
            next.op.file===o.file && next.op.len<=4*1024**2){
-          ahead={op:next.op,bytes:cached(g,j,next.op)};
+          let offset=next.op.offset;
+          const slots=next.op.len>smallBlock || os.freemem()<512*1024**2?1:16;
+          for(let i=index+1;i<steps.length && ahead.size<slots;i++){
+            const {op,stash}=steps[i];
+            if(stash || op.file!==o.file || op.type!=='download' ||
+              op.offset!==offset || (i>index+1 && op.len>smallBlock) || offset-next.op.offset+op.len>4*1024**2)break;
+            const data=cached(g,j,op);
+            if(!data)break;
+            ahead.set(op,data);offset+=op.len;
+          }
         }
       } finally { await pending; }
       journal?.retire(o,s.fromStash||overlap);
-      await checkpoint(b.length,s.fromStash||overlap);
-      step(o.len, j.d, o.file);
+      await checkpoint(bytes,s.fromStash||overlap);
+      step(bytes, j.d, o.file);
     }
     // A crash can damage even a region that was originally marked "keep".
     if (recover) for (const f of j.plan.files) {
@@ -718,6 +771,11 @@ async function verifyNew(g, jobs, step) {
 }
 function buildRecord(g, jobs) {
   let t = g.text;
+  if(g.partial){
+    const local=require('./local');
+    check(local.matchesStaged(g,jobs.map(j=>j.d)),'Steam 暂存目标与公开版本不一致，请先在 Steam 同步。','ARK-3206');
+    t=t.replace(local.stagedSection,'');
+  }
   let total = g.size;
   const changes = new Map(jobs.map(j => [j.d.id,j]));
   for (const { d, size } of jobs) total += size - d.size;
@@ -839,7 +897,7 @@ function cleanup(g, jobs) {
   check(!failed,'安装已完成，部分临时缓存保留在游戏库。','ARK-5001');
 }
 module.exports = {
-  transferCapacity, storeChunk, sameChunk, cacheFile, verifyStored, cacheReady, space, identityOf, finishCleanup, validatePlan, checkRecovery,
+  repairSources:require("./repair").repairSources, transferCapacity, storeChunk, sameChunk, cacheFile, verifyStored, cacheReady, space, identityOf, finishCleanup, validatePlan, checkRecovery,
   preserveMarkers,
   digest,
   cached,

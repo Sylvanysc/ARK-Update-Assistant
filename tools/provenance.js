@@ -10,7 +10,7 @@ function inputs() {
   const entries = ['package.json','package-lock.json','LICENSE','docs/QuickStart.en.txt','docs/QuickStart.txt'];
   for (const dir of ['src','web','tools','tests']) {
     for (const f of fs.readdirSync(dir,{recursive:true}))
-      if (/\.(?:js|ps1|html|css|svg)$/.test(f)) entries.push(dir+'/'+f.replaceAll('\\','/'));
+      if (/\.(?:js|ps1|html|css|svg|png|cs)$/.test(f)) entries.push(dir+'/'+f.replaceAll('\\','/'));
   }
   return {
     version, sourceCommit:git('rev-parse','HEAD'), modified:!!git('status','--porcelain'),

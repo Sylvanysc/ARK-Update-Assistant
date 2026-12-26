@@ -7,9 +7,25 @@ const E = require('./engine');
 const net = require('./connection');
 const {publicPlan} = require('./manifest-check');
 
+// Restrict self-check to quiescent, installed public depots. A nonempty
+// transfer is handled only offline, pinned to the queued public target.
+function idleRepair(g,game){
+  const f=g.flags;
+  return !game && g.emptyTransfer===true && Number.isSafeInteger(f) && f>0 && f<=0xffffffff &&
+    !!(f&4) && !(f&~(2|4|16|32|64|128|512|1024)) && !!(f&(16|32|128|1024));
+}
+function pausedRepair(g,steam){
+  return !steam && Number.isSafeInteger(g.flags) && g.flags>0 && g.flags<=0xffffffff && g.branch==='public' && g.target!==g.build && (g.flags&512) && (g.flags&4) &&
+    !(g.flags&~(2|4|16|32|64|128|512|1024)) && BigInt(g.target)>BigInt(g.build) &&
+    g.downloadedBytes<=g.network && g.stagedBytes<=g.stage &&
+    Number.isSafeInteger(g.downloadedBytes) && Number.isSafeInteger(g.stagedBytes) &&
+    /"BytesStaged"\s*"\d+"/i.test(g.text) && (g.downloadedBytes>0 || g.stagedBytes>0);
+}
 function eligible(g, steamRunning=false, inspectLocked=false) {
   check(g.branch === 'public', '在线规划仅支持 Steam 公开分支。','ARK-1105');
-  const flags=g.flags;
+  const repair=inspectLocked && !steamRunning && (idleRepair(g,false) || g.partial && pausedRepair(g,false));
+  if(repair && !g.partial)require('./desktop').stable(g);
+  const flags=repair?6:g.flags;
   check(Number.isSafeInteger(flags) && flags>0 && flags<=0xffffffff && (flags&4) &&
     (!(flags & (1|8|128|2048)) || (flags===678 && g.interrupted && g.emptyTransfer)),
     'Steam 未确认游戏安装完整，请在客户端检查安装或验证文件。','ARK-1109');
@@ -75,29 +91,36 @@ async function previous(client,d,gate,g) {
 // versions through the authenticated HTTPS path. Never infer a deletion from a
 // missing depot, and never fall back to a local manifest on a remote mismatch.
 async function discover(client, installation, gate, progress) {
-  eligible(installation);
+  eligible(installation,false,installation.reconcile);
   let index;
   const apps = await net.readMetadata(client,installation,gate,net.metadata,
     data=>{ index=publicPlan(installation,data); });
   const {build,changed} = index;
+  if(installation.partial)check(build===installation.target && changed.length>0 &&
+    require('./local').matchesStaged(installation,changed),
+    'Steam 暂存目标与公开版本不一致，请先在 Steam 同步。','ARK-3206');
   const g = {...installation, target:build,
     work:path.join(path.dirname(installation.work),installation.build+'-'+build)};
   E.checkRecovery(g);
-  if (BigInt(build)>=BigInt(g.build) && !changed.length) {
+  const inspectInstalled=!!(g.flags&(32|128) || g.missingExe);
+  const restoreOnly=!changed.length && build===g.build && g.emptyTransfer && inspectInstalled;
+  if (BigInt(build)>=BigInt(g.build) && !changed.length && !inspectInstalled) {
     check(!g.interrupted && !fs.existsSync(path.join(g.work,'started.json')),
       '上次计划与当前版本不一致，请用 Steam 修复','ARK-2002');
     return {g, current:true, syncRecord:build!==g.build};
   }
-  check(BigInt(build)>BigInt(g.build) && changed.length>0,
+  if(build===g.build && changed.length && g.emptyTransfer)g.reconcile=true;
+  check((BigInt(build)>BigInt(g.build) || (build===g.build && g.emptyTransfer)) && (changed.length>0 || restoreOnly),
     '公开版本与已安装清单不一致，无法安全生成计划。请使用 Steam 验证游戏。','ARK-3206');
   progress(g,changed);
+  const D=require('./desktop'),selection=D.repairSelection(g);
   const jobs=[], witnesses=[];
   for (const d of changed) {
     const source = await previous(client,d,gate,g);
     const target = await net.fetchManifest(client,d,gate);
     check(target.manifest.files.some(f=>!(f.flags&64) && f.size>0) || d.size===0,
       '目标内容库为空，已停止。请使用 Steam 验证游戏。','ARK-3205');
-    const job = E.makeJob(d,source.manifest,target.manifest);
+    const job = D.repairJob(g,d,source.manifest,target.manifest,selection);
     if(source.local) {
       check(!job.layout.some(row=>row.kind!=='added'),
         '旧版清单仅有本机缓存，无法在线确认移除或改名。请选择「备用方案 · Steam 预下载」或使用 Steam 更新。','ARK-3207');
@@ -108,19 +131,31 @@ async function discover(client, installation, gate, progress) {
     jobs.push(job);
   }
   E.checkRemote(g,jobs,apps);
-  if (jobs.some(j=>j.layout.length)) {
+  if (inspectInstalled || jobs.some(j=>j.layout.length)) {
     for (const installed of g.depots) {
       if (jobs.some(j=>j.d.id===installed.id)) continue;
       const d={...installed,target:installed.old};
-      const {manifest,hash}=await previous(client,d,gate);
+      const {manifest,hash,local}=await previous(client,d,gate);
+      if(inspectInstalled){
+        // This is also the target. Only an authenticated online manifest may
+        // supply replacement bytes for an otherwise unchanged depot.
+        check(!local,'无法在线核对待修复内容库。','ARK-3207');
+        const extra=D.repairJob(g,d,manifest,manifest,selection);
+        if(extra.restored.length || extra.suspect.size || (g.flags&(32|128)) || selection?.has(d.id)){
+          jobs.push(extra);continue;
+        }
+      }
       witnesses.push({d,targetHash:hash,ownership:manifest.files
         .filter(f=>!(f.flags&64)).map(f=>f.filename.toLowerCase())});
     }
   }
+  if(g.missingExe && !g.interrupted)check(jobs.some(j=>j.restored?.some(n=>
+    /^ShooterGame[\\/]Binaries[\\/]Win64[\\/]ArkAscended\.exe$/i.test(n))),
+    '未找到对应的主程序清单。','ARK-3205');
   E.validatePlan(g,jobs,witnesses);
   const totals=E.summarize(jobs);
-  check(totals.verify>0 || jobs.some(j=>j.layout.length),
+  check(totals.verify>0 || jobs.some(j=>j.layout.length) || restoreOnly && jobs.length,
     '公开版本与已安装清单不一致，无法安全生成计划。请使用 Steam 验证游戏。','ARK-3206');
   return {g, plan:{jobs,witnesses,totals}};
 }
-module.exports={eligible,discover};
+module.exports={eligible,discover,idleRepair,pausedRepair};

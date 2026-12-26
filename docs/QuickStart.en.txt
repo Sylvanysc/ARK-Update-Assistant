@@ -1,14 +1,27 @@
-ARK Update Assistant · Windows x64 · v0.8.2
+ARK Update Assistant · Windows x64 · v0.9.0
+
+If a Steam update stopped halfway
+
+1. Back up your saves, close ARK, pause its Steam download and wait for disk activity to stop. Rescan in the assistant. Leave the Steam staging folder and installation record intact.
+2. If prompted, fully exit Steam and use independent mode to check the public build. When the queued target matches, the assistant can reuse verified chunks from Steam staging. The initial estimate may exceed the actual download.
+3. Select Prepare update to check affected files. The assistant plans replacements for missing files and keeps damaged files in place until confirmation. Review the repair list and space estimate. Save any local edits separately. Unexplained damage may require a wider check. Return to Steam if it is still writing, the target changes or the manifest cannot be verified.
+4. Use Check for updates next to the download count to check the assistant version. The assistant also checks GitHub periodically and links to the latest stable release. It never installs updates automatically. Earlier versions require a manual upgrade.
 
 Steam client downloads (default)
 
-1. Extract the ZIP and run ARK-Update-Assistant.exe. Keep the console open. In the browser, read the safety notice and scroll to the bottom to unlock the buttons.
-2. Save work in other games, exit ARK and stay signed in to Steam. Pause any ARK update. If Steam has already staged files, let Steam finish that update.
+1. Extract the ZIP and run ARK-Update-Assistant.exe. In the desktop window, read the safety notice and scroll to the bottom to unlock the buttons.
+2. Save work in other games, exit ARK and stay signed in to Steam. Pause any ARK update. If data is already staged, follow the prompts to check the target build.
 3. Check the installation, target build, installed DLC and disk space. Select Prepare update. Select Back up and confirm update. Choose a folder outside the game on first use. Downloads start after verification. Alternatively, explicitly skip and confirm if you already have a backup.
 4. The assistant asks the Steam client for game chunks without a separate sign-in or reading client credentials. Pausing or cancelling stops new requests. Steam can finish outstanding requests.
-5. Once the download is verified, the assistant requests a normal Steam exit and rechecks the installation. Keep the console open and the computer powered on while writing. Only reopen Steam after completion.
+5. Once the download is verified, the assistant requests a normal Steam exit and rechecks the installation. Keep the assistant running and the computer powered on while writing. Only reopen Steam after completion.
 
 Client mode checks the local Steam public branch cache, which may lag behind the live release. The plan covers the base game and every depot recorded as installed for the selected copy. No separate DLC ownership lookup is made. Steam authorizes downloads. Missing required content stops the update.
+
+The desktop window uses the installed WebView2 Runtime. Window components are extracted to your local user profile on first launch. Select Mini mode to pin progress on top and pause or resume downloads. Press Esc or expand to return. The panel expands when confirmation is required or an error occurs.
+
+If the desktop window fails to start, the default browser opens automatically. Choose Open in browser in the footer to continue the same session, or run ARK-Update-Assistant.exe --browser. Keep the console open in browser mode. If necessary, copy the private local address from the console into your browser. Never share it. Account and password sign-in uses the console.
+
+To restore saves, close ARK, open Manage saves and select Choose saves. Pick an assistant backup, Saved, SavedArksLocal or a map folder. Check both paths before selecting Restore now. The original saves are preserved. Other maps and current settings are kept.
 
 After an interruption
 
@@ -44,7 +57,7 @@ Multiple servers and persistent connections · The assistant distributes chunks 
 Split routing · Downloads follow your selected route by default. If sign-in works through a proxy but downloads are slow, try Direct connection for game chunks only in Network settings. Sign-in and manifests keep their existing route. Steam download servers can see your direct IP. Clear the checkbox if that route fails.
 ARK-1109 · 54 or 566 · Close ARK and scan in client mode first. If still blocked, back up saves, check free space, then right-click ARK in Steam → Properties → Installed Files → Verify integrity of game files. Wait for repairs and rescan. Leave StateFlags intact.
 
-ARK-1109 · 1044 or 1046 · Pause the ARK update in Steam and wait for disk activity to finish. For 1556 or 1558 in independent mode, keep the update paused and exit Steam completely. Let Steam finish if files have already been staged.
+ARK-1109 · 1044 or 1046 · Pause the ARK update in Steam and wait for disk activity to finish. For 1556 or 1558 in independent mode, keep the update paused and exit Steam completely. If data is already staged, follow the prompts to check the target build.
 
 ARK-1002 or ARK-4001 · If ArkAscended.exe is missing or an original file fails verification, open Check installation. Check free space and quarantine history, then verify files in Steam. This can start a download. Avoid replacing the executable.
 
@@ -72,7 +85,7 @@ Export report saves a local JSON file with only the assistant version, timestamp
 
 Total downloads
 
-The assistant reads public download counts from GitHub. It sends no update results or device identifiers. GitHub may see your IP address. The total includes Windows x64 ZIP downloads across all public releases and previews. Repeat downloads can count. The total cannot measure unique users or successful updates.
+The assistant reads public download counts and stable release information from GitHub. It sends no update results or device identifiers. GitHub may see your IP address. The total includes Windows x64 ZIP downloads across all public releases and previews. Repeat downloads can count. The total cannot measure unique users or successful updates.
 
 The assistant does not extract Steam client credentials. Windows encrypts optional saved authorization for the current user. Other software running as that user may be able to use it. Forget sign-in deletes the local copy before switching accounts. It does not revoke your Steam session.
 
@@ -81,4 +94,4 @@ Search for QQ group 1137902602 for support and feedback. Use Copy group ID in th
 
 Report a problem opens a draft for a public GitHub issue. Review it before submitting. Never include private data.
 
-This test build uses a temporary self-signed certificate. Windows may display an unknown publisher. Do not install the test certificate or disable protections. Verify the ZIP against SHA256SUMS.txt.
+This release uses a temporary self-signed certificate. Windows may display an unknown publisher. Do not install the test certificate or disable protections. Verify the ZIP against SHA256SUMS.txt.

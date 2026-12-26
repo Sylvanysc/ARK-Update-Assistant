@@ -40,7 +40,7 @@ $timer.Start()
 `;
 
 function pickerScript(language, game) {
-  const title = game ? (language === 'zh' ? '请选择 steamapps 下 common 中的 ARK 游戏文件夹。' : 'Choose the ARK game folder inside steamapps / common.') : language === 'zh' ? '选择一个游戏安装目录以外的存档备份文件夹' : 'Choose a backup folder outside the game directory';
+  const title = game === 'restore' ? (language === 'zh' ? '请选择一份助手备份、Saved、SavedArksLocal 或地图文件夹' : 'Select a backup, Saved, SavedArksLocal or map folder') : game ? (language === 'zh' ? '请选择 steamapps 下 common 中的 ARK 游戏文件夹。' : 'Choose the ARK game folder inside steamapps / common.') : language === 'zh' ? '选择一个游戏安装目录以外的存档备份文件夹' : 'Choose a backup folder outside the game directory';
   return [
     "$ErrorActionPreference='Stop'",
     'Add-Type -AssemblyName System.Windows.Forms',
@@ -160,4 +160,4 @@ async function snapshot(g, folder, progress = () => {}) {
   }
   return { name, bytes, total, count: files.length, files: files.length };
 }
-module.exports = { choose, snapshot, destination, pickerScript };
+module.exports = { digest, choose, snapshot, destination, pickerScript };

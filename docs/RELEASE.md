@@ -1,25 +1,29 @@
-## ARK 更新助手 v0.8.2 · Windows x64
+## ARK 更新助手 v0.9.0 · Windows x64
 
-**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.2/ARK-Update-Assistant-v0.8.2-win-x64.zip)** · [SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.8.2/SHA256SUMS.txt) · [中文使用说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.2/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.8.2/README.en.md)
+**[下载 Windows x64 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.0/ARK-Update-Assistant-v0.9.0-win-x64.zip)** · [SHA-256](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.0/SHA256SUMS.txt) · [中文说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.0/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.0/README.en.md)
 
-- **低内存下保持下载并发**　独立下载根据可用内存和数据块大小调整并发，减少可用内存约 1 GiB 时退到单路下载的情况。默认客户端模式仍由 Steam 管理网络连接。
-- **自动补齐坏块**　发现损坏的数据块时，助手会尝试单独重新获取。缓存写入后回读失败，会用已校验的数据重写一次。持续失败时停止，保留已通过校验的缓存。
-- **缩短无响应等待**　Steam 客户端首块完全没有返回时，三轮等待从合计约 135 秒缩短到约 40 秒。命令执行、暂停和磁盘操作另计。
-- **减少写入停顿**　连续搬移的块合并读取，可用内存低于 2 GiB 时提前刷盘。每组循环搬移所需的恢复副本全部准备好后，才开始改写这一组文件数据。
+**升级前请先完成旧版任务、退出助手并备份存档。** 将 ZIP 解压到新文件夹，运行 `ARK-Update-Assistant.exe`。首次从 v0.8.2 或更早版本升级需手动下载。
 
-**升级方法**　等旧版任务完成，把 ZIP 解压到新文件夹，运行 `ARK-Update-Assistant.exe`。更新前请备份存档。本版使用临时自签名证书，请核对下载包的 SHA-256，无需安装证书。
+- **独立窗口和迷你模式**　启动后直接打开完整面板。迷你模式置顶显示当前阶段、进度和速度，支持暂停和继续下载。WebView2 无法启动时自动改用浏览器。
+- **接续中断的更新**　部分锁定或安装记录异常的情况可以先自检。目标版本匹配时，助手尝试复用 Steam 暂存数据和受损文件中的有效块，补齐缺失文件。
+- **下载和写入**　根据 Steam 命令响应调整请求批次，合并相邻小块写入。预估空间请看「建议预留」，原地写入量表示处理的数据量。
+- **存档和外观**　在「存档管理」中选择外部存档并核对恢复范围。主题可选孤岛、焦土或自定义图片和配色。
+- **助手版本提醒**　点击累计下载次数右侧的「检查更新」可查看新版。助手也会定期检查，发现新版后提供下载链接，由你决定何时升级。
 
-**测试范围**　已测试模拟下载、Windows 原地写入、坏块重试和中断恢复。未实测完整线上游戏补丁，实际速度取决于 Steam 节点、网络和磁盘负载。
+Steam 更新中断后，先暂停 ARK 下载并等待磁盘操作停止。保留暂存文件，按提示重新检测。仍在写入、清单无法核实或异常范围不明确时，可能需要 Steam 验证。
 
-## English
+本版使用临时自签名，Windows 可能显示未知发布者。请核对 ZIP 的 SHA-256，无需安装证书。已测试桌面和浏览器界面、模拟下载、写入与中断恢复。未实测完整线上游戏补丁。
 
-- **Keep downloads moving with less available memory.** Independent downloads use available RAM and chunk sizes to adjust concurrency. This reduces unnecessary single-stream downloads around 1 GiB of free RAM. Steam still manages connections in the default client mode.
-- **Repair damaged chunks.** The assistant can request an affected chunk again. If a cache write fails verification, the assistant tries one rewrite from verified memory. Persistent failures stop the update and preserve verified downloads.
-- **Shorter waits for a missing first chunk.** When Steam returns no file, the three waits total about 40 seconds, down from about 135 seconds. Command execution, pauses and disk operations take additional time.
-- **Fewer write stalls.** The writer reads adjacent moves together and flushes earlier below 2 GiB of available RAM. Each group of cyclic moves waits for all its recovery copies before overwriting data.
+## What’s new in v0.9.0
 
-Finish active tasks before extracting the ZIP to a new folder. Run `ARK-Update-Assistant.exe` and back up saves before patching. This community build uses a temporary self-signed certificate. Check the ZIP against SHA256SUMS.txt. No certificate installation is required.
+- **Desktop and mini windows.** Open the full dashboard directly or keep a compact progress window on top with pause and resume controls. The default browser opens automatically if WebView2 cannot start.
+- **Interrupted Steam updates.** Some locked or inconsistent installations can continue after a targeted check. When the target matches, the assistant can reuse verified Steam staging data and intact chunks from damaged files, then replace missing files.
+- **Downloads and writes.** Steam request batches adapt to response times. Adjacent small writes are grouped. Use the recommended reserve to judge disk space. Write progress tracks the volume of data processed.
+- **Saves and appearance.** Preview an external save restore in Manage saves. Choose The Island, Scorched Earth or a custom image and colors.
+- **Version checks.** Select Check for updates next to the download count. Periodic checks also link to new releases. You decide when to upgrade.
 
-Testing covered simulated downloads, in-place writes on Windows, damaged chunks and interrupted updates. A full live patch remains untested. Actual speed depends on Steam servers, the network and disk load.
+Finish active tasks and back up saves before extracting the ZIP into a new folder. Run `ARK-Update-Assistant.exe`. After a Steam interruption, pause the game download and wait for disk activity to stop before rescanning. Keep staged files. Some cases still require Steam verification.
 
-[查看与 v0.8.1 R2 的差异 / Compare with v0.8.1 R2](https://github.com/Sylvanysc/ARK-Update-Assistant/compare/v0.8.1-r2...v0.8.2)
+This community build uses a temporary self-signed certificate. Verify the ZIP against SHA256SUMS.txt. No certificate installation is required. Tests covered the desktop and browser interfaces, simulated downloads, writes and recovery. A full live game patch has yet to be tested.
+
+[测试记录 / Test notes](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.0/docs/TEST-v0.9.0.md) · [与 v0.8.2 对比 / Compare with v0.8.2](https://github.com/Sylvanysc/ARK-Update-Assistant/compare/v0.8.2...v0.9.0)

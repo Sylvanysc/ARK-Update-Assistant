@@ -137,7 +137,9 @@ async function guardPaths(names, base) {
       else reject(Error(failure));
     };
     child.stdin.write(head);
-    if (body) child.stdin.write(body);
+    if (Array.isArray(body)) {
+      for (const block of body) child.stdin.write(block);
+    } else if (body) child.stdin.write(body);
   });
   function header(id, pos, len) {
     const b = Buffer.alloc(16);
@@ -173,7 +175,11 @@ async function guardPaths(names, base) {
   return {
     check: validate,
     truncate: (name, size) => exchange(header(id(name), size, -1)),
-    write: (name, offset, buf) => exchange(header(id(name), offset, buf.length), buf),
+    write(name,offset,buf) {
+      const size=Array.isArray(buf)?buf.reduce((n,b)=>n+b.length,0):buf.length;
+      check(size>0 && size<=16*1024**2,failure);
+      return exchange(header(id(name),offset,size),buf);
+    },
     copyBatch(name, ops) {
       check(ops.length>0 && ops.length<=16, failure);
       const first=ops[0], stride=first.src.offset>first.offset ? first.len : -first.len;

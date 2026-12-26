@@ -379,3 +379,48 @@ test('534 independent transfer requires Steam exit, zero counters and an empty s
   assert.equal(s.phase,'review',s.message);assert.equal(read(base),'AAA');
   await run('confirm-skip');assert.equal(s.phase,'finished',s.message);assert.equal(read(base),'BBB');
 });
+
+test('paused offline update reuses verified staged blocks only and leaves Steam files untouched',async t=>{
+  const {g,s,run,read}=paused1558(t,'"StateFlags" "1558" "TargetBuildID" "27347080" "BytesDownloaded" "6" "BytesToDownload" "6" "BytesStaged" "4" "BytesToStage" "6"');
+  const stage=path.join(g.apps,'downloading','2399830');
+  fs.mkdirSync(stage,{recursive:true});
+  fs.writeFileSync(path.join(stage,base+'.bin'),'BBB');
+  fs.writeFileSync(path.join(stage,dlc+'.bin'),'BAD');
+  fs.writeFileSync(path.join(g.root,base+'.bin'),'X');
+  fs.unlinkSync(path.join(g.root,dlc+'.bin'));
+  const requested=[];
+  net.downloader.mock.mockImplementation(()=>async(d,hash)=>{requested.push(d.id);return Buffer.from(d.id===base?'BBB':'DDD')});
+  await run('scan');assert.equal(s.phase,'online',s.message);
+  await run('start');assert.equal(s.phase,'review',s.message);
+  assert.equal(s.reconcile.missing,1);assert.equal(s.repair.files,1);
+  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.equal(read(base),'BBB');assert.equal(read(dlc),'DDD');
+  assert.deepEqual(requested,[dlc]);assert.equal(fs.readFileSync(path.join(stage,base+'.bin'),'utf8'),'BBB');
+});
+test('partial transfer pinned to another build cannot be taken over',async t=>{
+  const {s,run}=paused1558(t,'"StateFlags" "1558" "TargetBuildID" "27347079" "BytesDownloaded" "2" "BytesToDownload" "6" "BytesStaged" "0" "BytesToStage" "6"');
+  await run('scan');await run('start');assert.equal(s.diagnostic.code,'ARK-3206');
+});
+
+test('partial staged depot metadata is cleared only for matching target ids',async t=>{
+ const {g,s,run}=paused1558(t,'"StateFlags" "1558" "TargetBuildID" "27347080" "BytesDownloaded" "2" "BytesToDownload" "6" "BytesStaged" "0" "BytesToStage" "6" "StagedDepots" { "2399831" { "manifest" "111" "size" "3" } }');
+ await run('scan');await run('start');assert.equal(s.diagnostic?.code,'ARK-3206',s.message);
+ assert.equal(fs.readFileSync(g.file,'utf8'),g.text);
+ g.text=g.text.replace('"111"','"'+target+'"');fs.writeFileSync(g.file,g.text);
+ await run('scan');await run('start');assert.equal(s.phase,'review',s.message);
+ await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+ assert(!fs.readFileSync(g.file,'utf8').includes('StagedDepots'));
+});
+
+test('independent mode repairs missing content even with all manifests current',async t=>{
+ const {g,s,run,read,apps}=paused1558(t,'"StateFlags" "566" "BytesDownloaded" "0" "BytesStaged" "0"');
+ const meta=apps[2399830].appinfo.depots;
+ meta.branches.public.buildid=g.build;
+ meta[base].manifests.public.gid=installed;
+ apps[dlc].appinfo.depots[dlc].manifests.public.gid='11';
+ fs.unlinkSync(path.join(g.root,dlc+'.bin'));
+ await run('scan');await run('start');assert.equal(s.phase,'review',s.message);
+ assert.equal(s.totals.download,3);
+ await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+ assert.equal(read(dlc),'CCC');assert.equal(read(base),'AAA');
+});

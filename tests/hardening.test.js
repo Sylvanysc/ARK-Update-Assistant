@@ -285,8 +285,9 @@ test('flush window counts recovery copies separately and keeps bounded time, mem
 
 test('verified writes read one upcoming download while the worker writes, skipping no hashes',async t=>{
   const g=fixture(t),p=path.join(g.root,'a.bin');
-  fs.writeFileSync(p,'abc');
-  const job=E.makeJob(d,manifest('abc'),manifest('XYZ'));
+  // Nonadjacent writes must keep the one-block lookahead across separate requests.
+  fs.writeFileSync(p,'abcdef');
+  const job=E.makeJob(d,manifest('abcdef'),manifest('XbYdZf'));
   const cache=path.join(g.work,String(d.id));L.folder(cache);
   for(const x of 'XYZ')fs.writeFileSync(path.join(cache,L.sha(x)+'.chunk'),x);
   const guard=await E.guardFiles(g,[job]);

@@ -36,6 +36,19 @@ function dpapi(input, protect) {
   return proc.stdout;
 }
 
+function normalizeLook(value){
+  const {base,photo,surface,highlight}=value;
+  check([0,1].includes(base) && [surface,highlight].every(c=>typeof c==='string'&&/^#[a-f0-9]{6}$/i.test(c)),'Invalid colors');
+  check(typeof photo==='string' && photo.length<=16*1024**2+32 &&
+    (!photo || /^data:image[/](jpeg|png|webp);base64,[a-z0-9+/=]+$/i.test(photo)),'Invalid photo');
+  const out={base,photo,surface,highlight};
+  for(const [k,min,max] of [['spanX',40,100],['focusY',0,100],['shade',0,85]]){
+    const n=Number(value[k]);
+    check(Number.isInteger(n)&&n>=min&&n<=max,'Invalid position');
+    out[k]=n;
+  }
+  return out;
+}
 function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
   const dir = base && path.isAbsolute(base) ? path.join(base, 'ARK-Update-Assistant') : null;
   const session = dir && path.join(dir, 'session-v1.dpapi');
@@ -43,6 +56,8 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
   const network = dir && path.join(dir, 'network-v1.json');
   const language = dir && path.join(dir, 'language-v1.txt');
   const backupFolder = dir && path.join(dir, 'backup-folder-v1.txt');
+  const theme = dir && path.join(dir,'theme-v1.txt');
+  const appearance = dir && path.join(dir,'appearance-v1.json');
   const downloads = dir && path.join(dir,'download-count-v1.json');
   const space = dir && path.join(dir, 'last-update-space-v1.json');
   function store(file, buf) {
@@ -59,6 +74,18 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
     }
   }
   return {
+    appearance() {
+      let map=0, custom=null;
+      try{
+        if(theme && fs.existsSync(theme) && plain(theme).size===1)
+          map=Number(fs.readFileSync(theme,'utf8'));
+        if(appearance && fs.existsSync(appearance) && plain(appearance).size<17*1024**2)
+          custom=normalizeLook(JSON.parse(fs.readFileSync(appearance,'utf8')));
+      }catch{}
+      return {map:map===1 || (map===2 && custom)?map:0,custom};
+    },
+    saveAppearance(value) { store(appearance,JSON.stringify(normalizeLook(value))); },
+    saveTheme(value) { check(/^[012]$/.test(value),'Invalid theme');store(theme,value); },
     downloadData() {
       if (!downloads || !fs.existsSync(downloads)) return null;
       check(plain(downloads).size <= 512,'Invalid download snapshot');

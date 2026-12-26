@@ -57,11 +57,21 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     log('网络设置已保存 · ' + s.network.label);
   }
   refreshRoute();
+  let restorePlan;
   let g, plan, ctx, inspection, selected, preview;
-  const api = { state: s, action, configure, syncMetrics };
-  let nextRead=0;
+  const api = { state: s, action, configure, syncMetrics,
+    appearance: () => profile.appearance(),
+    saveAppearance: value => profile.saveAppearance(value),
+  };
+  const releases=require('./metrics').releaseChecker(profile,version);
+  s.release=releases.state;
+  let nextRead=0,nextRelease=0;
   function syncMetrics() {
     if(!metrics || s.busy || s.noticeRequired || Date.now()<nextRead) return;
+    if(Date.now()>=nextRelease){
+      nextRelease=Date.now()+6*3600000;
+      void releases.refresh();
+    }
     nextRead=Date.now()+60*60000;
     void metrics.refresh().then(()=>{
       if(s.metrics.status==='offline') nextRead=Date.now()+5*60000;
@@ -105,6 +115,34 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     inspection = null;
     s.modHealth = null;
     s.checkingMods = s.modError = false;
+  }
+  async function restoreGame(confirm) {
+    const R = require('./restore');
+    const prev = restorePlan;
+    restorePlan = null;
+    const view = s.restore = {status:confirm?'copying':'choosing'};
+    s.busy = true;
+    try {
+      if (!confirm) {
+        const folder = await backups.choose(s.language,'restore',s.backup.folder);
+        if (!folder) { s.restore=null; return; }
+        view.status='checking';
+        restorePlan=await R.inspect(g,folder);
+        view.summary=restorePlan.summary;
+        view.status='ready';
+        return;
+      }
+      view.result=await R.restore(g,prev,p=>{view.progress=p;});
+      view.status='done';
+      s.backup={folder:s.backup.folder,status:'idle'};
+      clearInspection();
+      try { const d=fs.statfsSync(g.root); s.install.free=d.bavail*d.bsize; } catch {}
+      log('存档恢复完成。');
+    } catch (e) {
+      view.status='failed';
+      view.previous=e.previous;
+      view.error=e.backupCode || (e.code==='ENOSPC'?'space':'failed');
+    } finally { s.busy=false; }
   }
   async function saveGame(pickOnly) {
     const b = s.backup;
@@ -157,7 +195,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.log.length = Math.min(s.log.length, 80);
   }
   function phase(p, msg) {
-    if ((p === 'auth') !== (s.phase === 'auth')) api.onAuth?.(p === 'auth');
+    if ((p === 'auth') !== (s.phase === 'auth')) api.onAuth?.(p === 'auth',ctx?.passwordPrompt===true);
     s.phase = p;
     s.message = msg;
     s.time = Date.now();
@@ -179,6 +217,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.history = null;
     s.alert = '';
     delete s.reconcile;
+    delete s.repair;
+    delete s.reusedStage;
     delete s.failedFile;
     delete s.localSource;
     s.prep = {libraries:0,skipped:0};
@@ -191,6 +231,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     s.updateSpace = null;
     refreshRoute();
     s.saved = profile.saved();
+    restorePlan = null;
+    s.restore = null;
     s.install = null;
     s.catalog = [];
     s.totals = null;
@@ -200,7 +242,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     // The folder selection is display-only. update() always rechecks live processes.
     if (!reuseStatus || typeof s.steam.steam !== 'boolean') s.steam = L.client();
     try {
-      g = L.locate({selected,report:s.prep,repair:s.mode==='client'});
+      g = L.locate({selected,report:s.prep,repair:s.mode!=='legacy'});
     } catch(e) {
       if (e.code === 'ARK-1004') s.choices = e.choices;
       throw e;
@@ -235,21 +277,31 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         s.install.optionalDlc=optional;
         return phase('current','本体和已安装内容与本机 Steam 记录一致。可在 Steam 管理新增 DLC。');
       }
-      g.reconcile=[54,566].includes(g.flags) && g.emptyTransfer===true && !s.steam.game;
+      g.reconcile=online.idleRepair(g,s.steam.game);
+      if(online.pausedRepair(g,false) && !s.steam.game){
+        s.mode='online';
+        g.partial=g.reconcile=true;
+        online.eligible(g,false,true);
+        return phase('online','检测到暂停的部分更新。请完全退出 Steam，使用独立下载核对并补齐缺块。');
+      }
       online.eligible(g,g.flags===534 && s.steam.game,g.reconcile);
       const result=desktop.discover(g);
+      if(result.syncRecord)return phase('current','公开版本已变化，已安装的内容清单未变。无需下载游戏文件，请让 Steam 同步版本记录。');
       if(result.current)return phase('current','本机 Steam 缓存与已安装版本一致。可切换独立下载在线核对。');
       g=result.g;
       plan=result.plan;
-      if(g.reconcile)s.reconcile={missing:plan.jobs.reduce((n,j)=>n+(j.restored?.length||0),0)};
+      if(fs.existsSync(path.join(g.work,'started.json')))await inspectSources(true);
+      reportMissing();
       s.install.target=g.target;
       s.prep.target=s.prep.pending=s.prep.manifests=true;
-      if(await showPlan()) phase('ready',s.recovery?'发现未完成的写入。确认后将核验缓存并恢复更新。':
+      if(await showPlan(true)) phase('ready',s.recovery?'发现未完成的写入。确认后将核验缓存并恢复更新。':
         '使用已登录的 Steam 下载，无需再次扫码。请暂停 Steam 中的 ARK 更新并退出游戏。');
       return;
     }
     if (s.mode==='online') {
-      online.eligible(g,s.steam.steam);
+      g.partial=online.pausedRepair(g,s.steam.steam||s.steam.game);
+      g.reconcile=!!g.partial || online.idleRepair(g,s.steam.game);
+      online.eligible(g,s.steam.steam,g.reconcile);
       s.prep.pending=false;
       s.install.target=g.build;
       if (g.flags===1558 || g.flags===1556 || g.flags===534) return phase('online','检测到已暂停的 Steam 更新。登录后将核对官方清单，写入前还会检查文件锁和原文件。');
@@ -276,7 +328,41 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         : '已生成本机更新计划，请退出 Steam 和游戏，再授权下载。',
     );
   }
-  async function showPlan() {
+  function reportMissing(){
+    const missing=plan.jobs.reduce((n,j)=>n+(j.restored?.length||0),0);
+    if(missing)s.reconcile={missing};
+  }
+  async function inspectSources(recover=false){
+    const reserve=plan.totals.reserve-E.summarize(plan.jobs).reserve;
+    if(!recover){
+      phase('old','正在检查本次补丁涉及的文件，复用已更新的数据块。');
+      s.done.old=0;
+    }
+    const audit=!!(g.flags&128) || (!!(g.flags&32) && !plan.jobs.some(j=>j.restored?.length));
+    if(!recover){
+      s.totals=plan.totals;
+      s.totals.old=plan.jobs.reduce((sum,j)=>sum+(audit?
+        j.manifests.oldM.files.reduce((n,f)=>n+f.size,0):j.plan.files.reduce((n,f)=>n+f.oldSize,0)),0);
+    }
+    let stamp=0;
+    s.repair=await E.repairSources(g,plan.jobs,recover?async()=>{}:gate,(n,d,file)=>{
+      if(!recover){
+        s.done.old+=n;
+        if(Date.now()-stamp>300){
+          s.time=stamp=Date.now();
+          s.trace.push({at:stamp,file:path.basename(file).slice(0,240),phase:'old',depot:d.id,done:s.done.old});
+          if(s.trace.length>80)s.trace.shift();
+        }
+      }
+    },{audit,recover});
+    if(!recover)s.done.old=0;
+    E.validatePlan(g,plan.jobs,plan.witnesses);
+    plan.totals=E.summarize(plan.jobs);
+    plan.totals.reserve+=reserve;
+    const disk=fs.statfsSync(g.root);
+    g.free=s.install.free=disk.bavail*disk.bsize;
+  }
+  async function showPlan(estimate=false) {
     g.durable=true;
     s.recovery = fs.existsSync(path.join(g.work,'started.json'));
     recovery.prepare(g,plan,s.recovery);
@@ -292,6 +378,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       0,
     );
     Object.assign(s.totals,await E.space(g,plan,s.recovery));
+    // Recheck partial installs before rejecting an estimate. The final
+    // plan must always fit before confirmation and again before writing.
+    if(estimate && !s.recovery && g.free<s.totals.needed && plan.jobs.some(j=>j.plan.files.length)){
+      s.prep.space=false;
+      return true;
+    }
     if (g.free < s.totals.needed) {
       s.diagnostic = diagnostic('scan',{code:'ARK-2001'});
       return phase('blocked', '游戏盘剩余空间不足，请释放空间后重新检测。');
@@ -344,7 +436,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     const idlePhase = direct ? 'online' : 'ready';
     s.steam = L.client();
     if (viaSteam) {
-      if(s.steam.game || (!s.steam.active && s.totals.cache>s.totals.cached))throw desktop.problem(3302);
+      if(s.steam.game)throw desktop.problem(3302);
       desktop.snapshot(g,plan);
     } else if (s.steam.game || s.steam.steam) {
       phase(idlePhase, '请从系统托盘退出 Steam，并关闭 ARK 后再试。');
@@ -372,6 +464,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     ctx = { cancel: false, paused: false, pauseEpoch:0, get language() { return s.language; } };
     try {
       let txInfo;
+      if(viaSteam && !s.recovery){
+        await inspectSources();
+        if(!await showPlan())return;
+        desktop.snapshot(g,plan);
+      }
+      if(viaSteam && !s.steam.active && s.totals.cache>s.totals.cached)throw desktop.problem(3302);
       if (!direct) txInfo=transaction();
       const config=viaSteam ? null : profile.network();
       let client;
@@ -383,6 +481,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         log('本次网络 · ' + route.label);
         if (route.directChunks) log('游戏数据块使用直连。');
         ctx.network = network.activate(route);
+        ctx.passwordPrompt=method==='password';
         phase(
           'auth',
           method === 'password'
@@ -431,6 +530,10 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           }
           g=found.g;
           plan=found.plan;
+          reportMissing();
+          const resuming=fs.existsSync(path.join(g.work,'started.json'));
+          if(resuming || g.emptyTransfer || g.partial || !(g.flags&16))
+            await inspectSources(resuming);
           s.localSource=plan.jobs.some(job=>job.localSource);
           if(s.localSource)log('旧版清单取自 Steam 本机缓存，目标清单已在线核对。');
           L.folder(g.work);
@@ -498,7 +601,11 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         };
         const windowChanged=n=>{s.downloadWindow=n;};
         if(viaSteam)await desktop.download(g,jobs,progress,gate,windowChanged);
-        else await E.prefetch(g,jobs,fetch,progress,gate,windowChanged,config);
+        else {
+          let staged=0;
+          await E.prefetch(g,jobs,fetch,progress,gate,windowChanged,{...config,onStage:n=>{staged+=n;}});
+          if(staged)s.reusedStage=staged;
+        }
       } finally {
         delete ctx.resetRate;
         clearInterval(tick);
@@ -634,12 +741,26 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     }
   }
   function action(key) {
+    if(/^theme-[012]$/.test(key)){profile.saveTheme(key.slice(-1));return;}
+    if(key==='check-release'){
+      check(!s.busy && !s.noticeRequired,'请先阅读安全声明');
+      nextRelease=Date.now()+6*3600000;
+      void releases.refresh();
+      return;
+    }
     if (key === 'mod-check') {
       check(g && s.install && !s.noticeRequired && !s.busy && !s.checkingMods, 'Diagnostics unavailable');
       void inspectMods();
       return;
     }
     const saving = ['choosing', 'copying'].includes(s.backup.status);
+    if (key==='restore-pick' || key==='restore-apply') {
+      check(g && s.install && !s.busy && !s.checkingMods && !s.noticeRequired && !ctx,'Restore unavailable');
+      const apply=key==='restore-apply';
+      check(!apply || (restorePlan && s.restore?.status==='ready'),'Select a backup first');
+      void restoreGame(apply);
+      return;
+    }
     if(key==='confirm-backup'){
       check(s.phase==='review' && ctx?.confirm && (s.authorized || s.mode==='client') &&
         !s.noticeRequired && !saving && s.backup.status!=='verified','Confirmation unavailable');

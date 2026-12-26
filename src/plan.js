@@ -42,7 +42,7 @@ function normalize(m) {
 }
 
 // ops per changed file: keep (already in place), move (copy from old data), download (new data)
-function buildPlan(oldM, newM) {
+function buildPlan(oldM, newM, repairs) {
   const key = (n) => n.toLowerCase();
   const oldFiles = new Map(
     oldM.files.filter((f) => !(f.flags & DIR_FLAG)).map((f) => [key(f.filename), f]),
@@ -51,7 +51,7 @@ function buildPlan(oldM, newM) {
   // sha -> first known location in the old build
   const oldChunks = new Map();
   for (const f of oldFiles.values()) {
-    for (const c of f.chunks) {
+    for (const c of repairs?.get(f.filename)?.sources ?? f.chunks) {
       if (!oldChunks.has(c.sha))
         oldChunks.set(c.sha, { file: f.filename, offset: c.offset, len: c.cb_original });
     }
@@ -71,15 +71,16 @@ function buildPlan(oldM, newM) {
     if (f.flags & DIR_FLAG) continue;
     newNames.add(key(f.filename));
     const old = oldFiles.get(key(f.filename));
-    if (old && old.sha_content === f.sha_content && old.size === f.size) {
+    const repair=repairs?.get(f.filename);
+    if (!repair && old && old.sha_content === f.sha_content && old.size === f.size) {
       totals.unchangedFiles++;
       continue;
     }
     totals.changedFiles++;
-    const oldAt = new Map(old ? old.chunks.map((c) => [c.offset, c.sha]) : []);
+    const oldAt = new Map(old ? (repair?.sources ?? old.chunks).map((c) => [c.offset, c.sha]) : []);
     const ops = f.chunks.map((c) => {
       const op = { offset: c.offset, len: c.cb_original, sha: c.sha, compressed: c.cb_compressed };
-      if (oldAt.get(c.offset) === c.sha) op.type = 'keep';
+      if (repair ? repair.keep.has(c.offset) : oldAt.get(c.offset) === c.sha) op.type = 'keep';
       else if (oldChunks.has(c.sha)) {
         op.type = 'move';
         op.src = oldChunks.get(c.sha);
@@ -88,7 +89,7 @@ function buildPlan(oldM, newM) {
       if (op.type === 'download') totals.downloadCompressed += op.compressed;
       return op;
     });
-    files.push({ filename: f.filename, size: f.size, oldSize: old ? old.size : 0, ops });
+    files.push({ filename: f.filename, size: f.size, oldSize: repair?.size ?? (old ? old.size : 0), ops });
   }
   const deleted = [...oldFiles.values()]
     .filter((f) => !newNames.has(key(f.filename)))

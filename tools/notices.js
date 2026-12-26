@@ -44,4 +44,5 @@ for (const [n, p] of Object.entries(packages)) {
   }
   notices.push(pkg.name + ' ' + pkg.version + '\n\n' + texts.join('\n\n'));
 }
+notices.push('Microsoft.Web.WebView2 1.0.4402.50\n'+['LICENSE.txt','NOTICE.txt'].map(n=>fs.readFileSync(path.join('dist','panel',n),'utf8')).join('\n'));
 fs.writeFileSync('dist/THIRD-PARTY-NOTICES.txt', notices.join('\n\n' + '='.repeat(72) + '\n\n'));

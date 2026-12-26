@@ -81,8 +81,8 @@ function stable(g){
 function snapshot(g,plan){
   stable(g);
   const {build,changed}=module.exports.targets(g);
-  if(build!==g.target || changed.length!==plan.jobs.length ||
-    !plan.jobs.every(j=>changed.some(d=>d.id===j.d.id&&d.target===j.d.target)))throw problem(3303);
+  if(build!==g.target || changed.length!==plan.jobs.filter(j=>j.d.old!==j.d.target).length ||
+    !plan.jobs.every(j=>j.d.old===j.d.target || changed.some(d=>d.id===j.d.id&&d.target===j.d.target)))throw problem(3303);
 }
 // A locked+missing flag alone does not identify a damaged file. For an
 // untouched transfer, reconcile against all installed Steam manifests. Missing
@@ -97,18 +97,20 @@ function repairSelection(g){
     return new Map(rows.filter(r=>Array.isArray(r[5])).map(r=>[r[0],new Set(r[5])]));
   }catch{throw problem(3308);}
 }
-function repairJob(g,d,prev,dest,selection,audit){
+function repairJob(g,d,prev,dest,selection){
   const old=prev.files.filter(f=>!(f.flags&64)).map(P.fileForPatch);
   const current=new Map(dest.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,P.fileForPatch(f)]));
-  const restored=[];
+  const restored=[],suspect=new Set();
   for(const f of old){
     const next=current.get(f.filename);
     if(!next)continue;
     const file=L.confined(g.root,f.filename);
-    if(selection ? selection.get(d.id)?.has(f.filename) : !fs.lstatSync(file,{throwIfNoEntry:false})){
+    const stat=selection?null:fs.lstatSync(file,{throwIfNoEntry:false});
+    if(selection ? selection.get(d.id)?.has(f.filename) : !stat){
       restored.push(f.filename);
-    }else if(f.size===next.size && f.sha_content===next.sha_content){
-      audit.push({name:f.filename,hash:f.sha_content,size:f.size,d});
+    }else if(stat && stat.size!==f.size){
+      if(f.size===0 && next.size===0)inspectFile(g,{name:f.filename,size:0,hash:f.sha_content});
+      suspect.add(f.filename);
     }
   }
   const added=new Set(restored);
@@ -117,6 +119,7 @@ function repairJob(g,d,prev,dest,selection,audit){
   const additions=new Set(job.layout.filter(r=>r.kind==='added').map(r=>r.to));
   if(restored.some(n=>!additions.has(n)))throw problem(3308);
   job.restored=restored;
+  job.suspect=suspect;
   job.sourceHash=P.fingerprint(prev);
   return job;
 }
@@ -136,29 +139,48 @@ async function verifyUnchanged(g,plan,step,gate){
 }
 function discover(g){
   const {build,changed}=module.exports.targets(g);
-  if(BigInt(build)<BigInt(g.build) || (g.pending && g.target!==g.build && g.target!==build))throw problem(3301);
+  const mismatch=build===g.build || (g.pending && g.target!==g.build && g.target!==build);
+  if(BigInt(build)<BigInt(g.build) || (mismatch && changed.length &&
+    (!g.emptyTransfer || (g.pending && BigInt(g.target)>BigInt(build)))))throw problem(3301);
   const next={...g,target:build,work:path.join(path.dirname(g.work),g.build+'-'+build)};
   E.checkRecovery(next);
-  if(build===g.build && !changed.length && !g.pending && g.flags===4 && !g.interrupted)return {current:true};
-  if(!changed.length || build===g.build)throw problem(3301);
+  if(build===g.build && !changed.length && !g.pending && g.flags===4 && !g.interrupted && !g.missingExe)return {current:true};
+  const restoreOnly=!changed.length && build===g.build && g.emptyTransfer && !!(g.flags&(32|128) || g.missingExe);
+  if(!changed.length && !restoreOnly){
+    if(!g.interrupted && !g.missingExe && g.emptyTransfer && !(g.flags&(16|32|128|1024))){
+      stable(g);return {current:true,syncRecord:true};
+    }
+    throw problem(3301);
+  }
+  if(mismatch)next.reconcile=true;
   if(!g.emptyTransfer)throw problem(3303);
   stable(g);
-  const audit=[],selection=g.reconcile?repairSelection(next):null;
+  const audit=[],selection=repairSelection(next);
   const jobs=changed.map(d=>{
     const prev=load(g,d.id,d.old), dest=load(g,d.id,d.target);
     if(prev.files.reduce((n,f)=>n+((f.flags&64)?0:f.size),0)!==d.size ||
        !dest.files.some(f=>!(f.flags&64)&&f.size>0))throw problem(3301);
     const marker='depot_'+d.id+'_'+d.old+'_'+d.target+'.delta';
     if(fs.existsSync(path.join(g.apps,'downloading',marker)))d.marker=marker;
-    return g.reconcile ? repairJob(g,d,prev,dest,selection,audit) : E.makeJob(d,prev,dest);
+    return repairJob(g,d,prev,dest,selection);
   });
   const witnesses=[];
-  if(g.reconcile || jobs.some(j=>j.layout.length)){
+  // Unchanged depots need no data scan on a lock alone. For missing files
+  // reconcile sizes first, then reserve the original deep audit for an
+  // unexplained missing-file flag.
+  const missingFlag=!!(g.flags&(32|128) || g.missingExe);
+  if(missingFlag || jobs.some(j=>j.layout.length)){
     for(const d of g.depots)if(!jobs.some(j=>j.d.id===d.id)){
       const m=load(g,d.id,d.old);
-      if(g.reconcile){
+      if(missingFlag){
         const files=m.files.filter(f=>!(f.flags&64)).map(P.fileForPatch);
         if(files.reduce((n,f)=>n+f.size,0)!==d.size)throw problem(3301);
+        const same={...d,target:d.old};
+        const extra=repairJob(g,same,m,m,selection);
+        if((g.flags&128) || extra.restored.length || extra.suspect.size
+          || selection?.has(d.id)){
+          jobs.push(extra);continue;
+        }
         for(const f of files)audit.push({name:f.filename,hash:f.sha_content,size:f.size,d});
       }
       witnesses.push({d:{...d,target:d.old},targetHash:P.fingerprint(m),
@@ -166,11 +188,12 @@ function discover(g){
     }
   }
   E.validatePlan(next,jobs,witnesses);
+  if(jobs.some(j=>j.restored.length))audit.length=0;
   for(const f of audit)inspectFile(next,f);
   if(g.missingExe && !g.interrupted && !jobs.some(j=>j.restored?.some(n=>/^ShooterGame[\\/]Binaries[\\/]Win64[\\/]ArkAscended\.exe$/i.test(n))))
     throw problem(3308);
   const totals=E.summarize(jobs);
-  if(!totals.verify&&!jobs.some(j=>j.layout.length))throw problem(3301);
+  if(!jobs.length)throw problem(3301);
   for(const {d} of jobs)if(d.marker&&!fs.existsSync(path.join(next.work,'steam-backup',d.marker)))
     totals.reserve+=L.plain(path.join(g.apps,'downloading',d.marker)).size;
   return {g:next,plan:{jobs,witnesses,totals,audit}};
@@ -196,7 +219,7 @@ async function invoke(g,args){
 }
 function command(g,d,batch){
   check(Number.isSafeInteger(d.id)&&d.id>0&&g.depots.some(x=>x.id===d.id)&&
-    batch.length>0&&batch.length<=9,'Invalid depot');
+    batch.length>0&&batch.length<=36,'Invalid depot');
   const args=['-ifrunning','-silent','-url','steam://'];
   for(const op of batch){
     check(/^[0-9a-f]{40}$/.test(op.sha),'Invalid chunk');
@@ -312,6 +335,7 @@ async function download(g,jobs,step,gate,show,options={}){
     // depot first and retry stalled rows before dispatching more work.
     // Steam controls the transport. Keep its queue fed without spawning
     // parallel Steam processes or issuing a large backlog on a slow route.
+    let batchLimit=9,dispatchCost=0;
     let probed=false,window=18,delivered=0,poll=12,arrivals=0,largest=0;
     const retry=[];
     try{
@@ -345,7 +369,7 @@ async function download(g,jobs,step,gate,show,options={}){
         }
         delivered+=completed;
         if(stalled || slow){
-          window=9;delivered=0;
+          window=9;batchLimit=9;dispatchCost=0;delivered=0;
         }else if(delivered>=window && window<36){
           window+=9;delivered=0;
         }
@@ -360,8 +384,8 @@ async function download(g,jobs,step,gate,show,options={}){
           }
           continue;
         }
-        if((retry.length||!exhausted)&&active.size<=(probed?Math.max(4,window-9):0)){
-          const batch=[],capacity=probed?Math.min(9,window-active.size):1;
+        if((retry.length||!exhausted)&&active.size<=(probed?Math.max(4,window-Math.min(batchLimit,Math.ceil(window*.75))):0)){
+          const batch=[],capacity=probed?Math.min(batchLimit,window-active.size):1;
           fill: while((retry.length||!exhausted)&&batch.length<capacity){
             let row=retry.pop();
             if(!row){
@@ -418,7 +442,13 @@ async function download(g,jobs,step,gate,show,options={}){
             row.sent=now();row.baseline=arrivals;row.attempts++;active.set(row.file,row);
           }
           show(active.size);
-          const sent=send(g,command(g,j.d,batch.map(row=>row.op)));
+          const start=now();
+          const sent=Promise.resolve(send(g,command(g,j.d,batch.map(row=>row.op)))).then(()=>{
+            const cost=now()-start;
+            dispatchCost=dispatchCost?0.6*dispatchCost+0.4*cost:cost;
+            if(dispatchCost>=90 && !stalled && !slow)batchLimit=Math.min(36,batchLimit+9);
+            else if(dispatchCost<60)batchLimit=Math.max(9,batchLimit-9);
+          });
           if(!probed)await sent;
           else dispatch=Promise.resolve(sent).catch(e=>{writeFailure??=e;}).finally(()=>{dispatch=null;});
         }else if(active.size && !completed && writes.size<slots){
@@ -439,4 +469,4 @@ async function download(g,jobs,step,gate,show,options={}){
     }
   }
 }
-module.exports={problem,optionalDlc,verifyUnchanged,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};
+module.exports={repairJob,repairSelection,problem,optionalDlc,verifyUnchanged,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};

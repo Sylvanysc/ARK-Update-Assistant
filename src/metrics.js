@@ -1,5 +1,5 @@
 'use strict';
-// Read only one public snapshot. No event queue, client ID or GitHub credentials.
+// Read only the public download snapshot and stable release metadata. No event queue, client ID or GitHub credentials.
 const https=require('node:https');
 const network=require('./network');
 const url='https://raw.githubusercontent.com/Sylvanysc/ARK-Update-Assistant/stats/downloads.json';
@@ -21,18 +21,19 @@ function summarize(data) {
   }
   return validate({total,updated:Math.floor(Date.parse(data.at)/1000)});
 }
-async function request(profile) {
+async function request(profile,release=false) {
   const session=network.activate(network.resolveRoute(profile.network()),undefined,false);
   try{
     return await new Promise((resolve,reject)=>{
-      https.get(url,{agent:session.agent,signal:AbortSignal.timeout(10000)},res=>{
+      https.get(release?'https://api.github.com/repos/Sylvanysc/ARK-Update-Assistant/releases/latest':url,
+        {agent:session.agent,...(release?{headers:{'User-Agent':'ARK-Update-Assistant'}}:{}),signal:AbortSignal.timeout(10000)},res=>{
         res.on('error',reject);
         if(res.statusCode!==200){res.resume();reject(Error('Downloads unavailable'));return;}
         let data='';
         res.setEncoding('utf8');
         res.on('data',part=>{data+=part;if(data.length>262144)res.destroy(Error('Snapshot too large'));});
         res.on('end',()=>{
-          try{resolve(summarize(JSON.parse(data)))}catch(e){reject(e)}
+          try{const row=JSON.parse(data);resolve(release?row:summarize(row))}catch(e){reject(e)}
         });
       }).on('error',reject);
     });
@@ -57,4 +58,23 @@ function counter(profile,read=()=>request(profile)){
     return reading;
   }};
 }
-module.exports={counter,summarize,validate};
+function releaseChecker(profile,version,read=()=>request(profile,true)){
+  let pending;
+  const state={status:'idle'};
+  return {state,refresh(){
+    if(pending)return pending;
+    state.status='checking';
+    pending=Promise.resolve().then(read).then(row=>{
+      const tag=row?.tag_name;
+      if(row?.draft || row?.prerelease || typeof tag!=='string' ||
+        !/^v(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(tag))
+        throw Error('Invalid release');
+      const parts=version.split('.').map(Number);
+      const delta=tag.slice(1).split('.').map((x,i)=>Number(x)-parts[i]).find(n=>n!==0);
+      state.latest=tag.slice(1);
+      state.status=delta>0?'new':'current';
+    }).catch(()=>{state.status='offline'}).finally(()=>{pending=null});
+    return pending;
+  }};
+}
+module.exports={counter,summarize,validate,releaseChecker};

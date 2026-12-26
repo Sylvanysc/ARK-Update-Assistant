@@ -27,12 +27,13 @@ async function test() {
     const url = first.toString().match(/http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{64}/)[0];
     const { origin, hash } = new URL(url);
     const headers = { 'X-ARK-Page': hash.slice(1), Origin: origin };
-    for (const part of ['/', '/app.js', '/i18n.js', '/style.css', '/island.svg', '/terminal', '/terminal.js', '/terminal.css']) {
+    for (const part of ['/', '/app.js', '/i18n.js', '/style.css', '/themes.css', '/themes.js', '/island.svg', '/terminal', '/terminal.js', '/terminal.css']) {
       const response = await fetch(origin + part);
       assert.equal(response.status, 200);
       const asset = part === '/' ? 'index.html' : part === '/terminal' ? 'terminal.html' : part.slice(1);
       assert.equal(await response.text(), fs.readFileSync(path.join('web',asset),'utf8'), asset);
     }
+    assert(Buffer.from(await (await fetch(origin+'/scorched.png')).arrayBuffer()).equals(fs.readFileSync('web/scorched.png')));
     let data;
     do {
       await new Promise((resolve) => setTimeout(resolve, 200));

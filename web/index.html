@@ -6,6 +6,7 @@
     <title>ARK 更新助手</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="themes.css" />
   </head>
   <body class="loading">
     <header>
@@ -18,14 +19,24 @@
           >ARK 更新助手 <small id="brandVersion"></small>
         </div>
         <div class="actions">
+          <select class="language" aria-label="地图主题" id="map"></select>
+          <button id="miniBtn">迷你模式</button>
+          <button id="tune" hidden>编辑主题</button>
           <select id="language" aria-label="语言" class="language"></select>
-          <button id="backup" disabled>备份存档</button>
+          <button id="backup" disabled>存档管理</button>
           <button id="demo">体验演示</button
           ><button id="logs"><span class="terminal">›_</span> 活动记录</button
           ><button id="help" aria-label="帮助与隐私">?</button>
         </div>
       </nav>
     </header>
+    <section id="mini" aria-label="迷你模式">
+      <div><strong>ARK更新助手</strong><small id="miniDemo" hidden>演示</small>
+        <button id="miniPause" hidden>暂停下载</button><button id="full">展开</button></div>
+      <div><b id="miniTitle" role="status"></b><b id="miniRate"></b></div>
+      <progress id="miniP" max="100" value="0" aria-label="更新进度"></progress>
+      <div><span id="miniBytes"></span><b id="miniPercent"></b></div>
+    </section>
     <main>
       <div id="warning" role="alert" hidden></div>
       <div id="failure" hidden>
@@ -46,6 +57,15 @@
           </div>
         </div>
       </div>
+      <section id="designer" hidden aria-label="自定义外观">
+ <div class="paletteHead"><strong>自定义外观</strong><span id="fileInfo" role="status">图片仅保存在本机</span><button id="undoLook">取消</button><button id="keepLook">保存主题</button></div>
+ <div class="fields">
+  <label id="artFile">选择图片<input id="wallFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
+  <button id="originalArt">使用内置图</button><select id="baseArt" aria-label="内置背景"></select>
+  <label>页面底色<input type="color" id="surface"></label><label>强调色<input type="color" id="highlight"></label>
+  <label>图片宽度<input type="range" id="spanX" min="40" max="100"></label><label>垂直位置<input type="range" id="focusY" min="0" max="100"></label><label>压暗<input type="range" id="shade" min="0" max="85"></label>
+ </div>
+</section>
       <div class="strip">
         <div><i id="dot"></i><span id="steam"></span></div>
         <span id="auth"></span><button id="forget" hidden>忘记登录</button><span id="version"></span
@@ -57,6 +77,9 @@
           <span class="syncNote" id="downloadSource"></span>
         </div>
         <div class="downloadOptions">
+          <span class="syncNote" id="releaseStatus" role="status"></span>
+          <a id="releaseLink" href="https://github.com/Sylvanysc/ARK-Update-Assistant/releases/latest" target="_blank" rel="noopener noreferrer" hidden>下载新版 ↗</a>
+          <button id="checkRelease">检查更新</button>
           <button id="countInfo" aria-label="统计说明">统计说明</button>
         </div>
       </section>
@@ -168,7 +191,7 @@
         </div>
       </section>
       <footer>
-        <span id="appVersion">ARK Update Assistant</span><button id="feedback">问题反馈 ↗</button
+        <span id="appVersion">ARK Update Assistant</span><button id="browser" hidden>用浏览器打开 ↗</button><button id="feedback">问题反馈 ↗</button
         ><button id="privacy">网络与隐私</button><button id="review">安全声明</button><button id="quit">退出助手</button>
       </footer>
     </main>
@@ -193,7 +216,7 @@
         <p>
           助手将授权、偏好和补丁缓存保存在本机。助手不上传存档或活动记录。同步软件可能上传备份。请勿分享二维码、验证码、控制台链接或授权文件。
         </p>
-        <p>助手只从 GitHub 读取公开的安装包下载量，不上报更新结果，也不发送设备标识。GitHub 可能看到请求的来源 IP。</p>
+        <p>助手从 GitHub 读取公开的安装包下载量和最新正式版信息，不上报更新结果，也不发送设备标识。GitHub 可能看到请求的来源 IP。</p>
         <p>默认使用已登录的 Steam 客户端下载，下载后会请求 Steam 正常退出。独立下载才需要单独登录助手。</p>
         <h3>02　记住登录</h3>
         <p>
@@ -244,5 +267,6 @@
     </dialog>
     <script src="i18n.js"></script>
     <script src="app.js"></script>
+    <script src="themes.js"></script>
   </body>
 </html>

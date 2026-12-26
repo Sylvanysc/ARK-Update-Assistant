@@ -27,6 +27,7 @@ function applyLanguage(data) {
       new Option('简体中文', 'zh'), new Option('English', 'en'));
     selector.value = languageMode;
   }
+  if (typeof localizeTheme==='function') localizeTheme();
   if (changed && notice.open) resetReading();
 }
 for (const selector of selectors) {
@@ -106,6 +107,7 @@ async function request(action) {
   return res.json();
 }
 function modal(type, title) {
+  if (document.body.classList.contains('compact')) compact(false);
   dialog = type;
   text('modalTitle', title);
   $('content').replaceChildren();
@@ -514,6 +516,8 @@ function broadcastDemo() {
 }
 demoChannel.onmessage = broadcastDemo;
 setInterval(broadcastDemo, 1800);
+// The main poll is suspended during the demo. Keep the local service alive.
+setInterval(()=>{if(sim && !closed)request().catch(()=>{});},30000);
 $('terminal').onclick = () => {
   const tab = window.open(sim ? '/terminal#demo' : '/terminal', '_blank');
   if (!tab) window.alert(tr('请允许本机页面打开新标签页。'));
@@ -529,7 +533,8 @@ const backupErrors = {
   preference: '副本已校验，但未能记住文件夹。',
   failed: '备份未完成。请检查文件夹权限和剩余空间后重试。',
 };
-const countDescription='助手只从 GitHub 读取公开的安装包下载量，不上报更新结果，也不发送设备标识。GitHub 可能看到请求的来源 IP。';
+const countDescription='助手从 GitHub 读取公开的安装包下载量和最新正式版信息，不上报更新结果，也不发送设备标识。GitHub 可能看到请求的来源 IP。';
+$('checkRelease').onclick=()=>send('check-release');
 $('countInfo').onclick=()=>{
   modal('metrics','下载统计');
   note('统计所有公开版本的 Windows x64 ZIP 安装包，含预览版。重复下载也可能计入，无法据此判断独立用户数或成功更新次数。');
@@ -540,6 +545,13 @@ $('countInfo').onclick=()=>{
 function paintCount(s) {
   $('downloadStats').hidden=!!sim;
   if(sim) return;
+  const r=s.release||{},hasNew=r.status==='new';
+  $('checkRelease').disabled=!!s.busy || !!s.noticeRequired || r.status==='checking';
+  text('checkRelease',r.status==='checking'?'正在检查…':'检查更新');
+  text('releaseStatus',hasNew?tr('发现助手新版')+' v'+r.latest:
+    r.status==='current'?'助手已是最新版本':r.status==='offline'?'检查失败，可稍后重试':'');
+  $('releaseLink').hidden=!hasNew;
+  text('releaseLink','下载新版 ↗');
   const m=s.metrics || {};
   const has=Number.isSafeInteger(m.total) && m.total>=0;
   text('downloadTotal',has?m.total.toLocaleString(language==='zh'?'zh-CN':'en-US'):'—');
@@ -550,12 +562,17 @@ function paintCount(s) {
 }
 let reviewShown = false;
 function showBackup(review) {
-  modal(review ? 'review' : 'backup', review ? '更新前备份' : '备份存档');
+  modal(review ? 'review' : 'backup', review ? '更新前备份' : '存档管理');
   if (review) {
     reviewShown = true;
     if (!sim && actual.mode!=='legacy') {
       const {install,totals,recovery}=actual;
-      if(actual.reconcile)note(tr('Steam 标记缺失，助手将核验所有内容库并补齐可恢复的文件。待补文件数')+' '+actual.reconcile.missing);
+      if(actual.reconcile)note(tr('将自动补齐缺失文件，数量')+' '+actual.reconcile.missing);
+      if(actual.repair?.files){
+        note(tr('将原地修复，可能覆盖本地修改。文件数')+' '+actual.repair.files+' · '+tr('可复用')+' '+bytes(actual.repair.reused));
+        note(actual.repair.names.join(' · '));
+      }
+      if(actual.repair?.ready)note(tr('已完成、无需重复写入的文件数')+' '+actual.repair.ready);
       if(actual.localSource)note('旧版清单取自 Steam 本机缓存，目标清单已在线核对。');
       note([tr(recovery?'继续未完成的更新':actual.mode==='client'?'Steam 客户端下载':'在线规划'),install.build+' → '+install.target].join(' · '));
       note([tr('网络下载')+' '+bytes(totals.download),tr('建议预留空间')+' '+bytes(totals.needed)].join('  ·  '));
@@ -585,6 +602,21 @@ function showBackup(review) {
   status.id = 'backupStatus';
   status.setAttribute('role', 'status');
   content.append(status);
+  if (!review && !sim) {
+    content.append(element('h3','恢复外部存档'));
+    note('退出游戏，选择一份助手备份、Saved、SavedArksLocal 或地图文件夹。只合并存档文件，保留当前配置和其他地图。');
+    const details = element('div', '', 'backupFolder');
+    details.id = 'restoreInfo';
+    details.setAttribute('role','status');
+    content.append(details);
+    const actions = element('div','','backupTools');
+    const pick = button('选择外部存档',()=>send('restore-pick'));
+    pick.id='restorePick';
+    const apply = button('一键恢复',()=>{apply.disabled=true;return send('restore-apply');});
+    apply.id='restoreApply';
+    actions.append(pick,apply);
+    content.append(actions);
+  }
   if (review) {
     const totals = (sim || actual).totals;
     if (totals && (totals.added || totals.removed || totals.renamed))
@@ -607,9 +639,40 @@ function showBackup(review) {
   }
   refreshBackup(sim || actual);
 }
+function refreshRestore(s) {
+  const r=s.restore||{}, info=$('restoreInfo');
+  $('restorePick').disabled=s.busy||s.checkingMods;
+  $('restoreApply').hidden=r.status!=='ready';
+  $('restoreApply').disabled=s.busy||s.checkingMods||r.status!=='ready';
+  const errors={
+    folder:'请选择一份外部备份或存档目录，不能选择游戏当前的 Saved。',
+    manifest:'备份清单不完整或校验失败，请选择完整的备份根目录。',
+    empty:'没有有效存档或存在空文件，请检查来源。',
+    running:'请退出 ARK 后再恢复。',
+    space:'游戏盘剩余空间不足，无法暂存并保留原存档。',
+    locked:'其他更新或恢复任务占用了游戏目录。',
+    changed:backupErrors.changed,
+    link:'存档含有链接或特殊文件，已停止恢复。',
+    rollback:'自动回退失败，请勿启动游戏。原存档保留在以下目录。',
+    failed:'恢复未完成，请检查存档目录权限和可用空间。'
+  };
+  info.hidden=!r.status;
+  const p=r.summary;
+  let lines=[];
+  if(r.status==='ready')lines=[tr(p.verified?'助手备份校验通过':'手动存档，请确认来源可信'),p.src,'→ '+p.live,
+    tr('文件数')+' '+p.count+' · '+bytes(p.bytes)+' · '+tr('将替换')+' '+p.replace+' · '+tr('需额外空间')+' '+bytes(p.needed),
+    tr('同名文件将被替换。当前 Saved 会另存到同级目录。')];
+  if(r.status==='choosing')lines=[tr('请在 Windows 窗口中选择文件夹…')];
+  if(r.status==='checking')lines=[tr('正在检查存档和可用空间…')];
+  if(r.status==='copying')lines=[tr('正在恢复并校验，请勿启动游戏。'),r.progress && r.progress.count+' / '+r.progress.files];
+  if(r.status==='done')lines=[tr('存档恢复完成。'),r.result.previous && tr('原存档保留在'),r.result.previous];
+  if(r.status==='failed')lines=[tr(errors[r.error]||errors.failed),r.previous];
+  info.textContent=lines.filter(Boolean).join('\n');
+}
 function refreshBackup(s) {
+  if ($('restoreInfo')) refreshRestore(s);
   const b = s.backup;
-  const lock = ['choosing', 'copying'].includes(b.status);
+  const lock = ['choosing', 'copying'].includes(b.status) || (dialog==='backup' && s.busy);
   const ok = b.status === 'verified';
   const skip = $('skipBackup');
   if (skip) {
@@ -805,7 +868,8 @@ function paint(s) {
   $('banner').hidden = !sim;
   if (sim) broadcastDemo();
   const saving = ['choosing', 'copying'].includes(s.backup?.status);
-  $('backup').disabled = !!sim || !g || s.busy;
+  const restoring = ['checking','copying','choosing'].includes(s.restore?.status);
+  $('backup').disabled = !!sim || !g || (s.busy && !restoring);
   $('terminal').disabled = !!s.noticeRequired;
   const recent = s.trace?.at(-1);
   $('liveFile').hidden = !recent || recent.phase !== p;
@@ -857,6 +921,9 @@ function paint(s) {
     bind('main', '更新前备份', () => showBackup(true));
     bind('alt', '取消本次更新', saving ? null : sim ? demo : () => send('cancel'));
     if (!reviewShown) showBackup(true);
+  } else if (restoring) {
+    bind('main', '查看恢复进度', () => showBackup(false));
+    bind('alt', '', null);
   } else if (saving) {
     bind('main', '查看备份进度', () => showBackup(false));
     bind('alt', '', null);
@@ -959,7 +1026,7 @@ function paint(s) {
         (!s.paused && s.speed>0 && t?.download>d.download ?
           ' · '+tr('预计下载剩余')+' '+Math.ceil((t.download-d.download)/s.speed/60)+' '+tr('分钟') : '')
       : p === 'old'
-      ? tr('旧文件检查') + ' ' + Math.floor((100 * (d.old || 0)) / (t.old || 1)) + '%'
+      ? tr('旧文件检查') + ' ' + Math.min(100,Math.floor((100 * (d.old || 0)) / (t.old || 1))) + '%'
       : p === 'current'
         ? s.mode!=='legacy' ? s.message : '依据本机记录。若 Steam 刚发布更新，请先刷新下载页。'
         : '写入和校验显示处理量，不计入额外空间。',
@@ -985,6 +1052,7 @@ function paint(s) {
   if (layoutChanges) text('layoutInfo', [tr('新增')+' '+t.added,tr('移除')+' '+t.removed,tr('重命名')+' '+t.renamed].join('  ·  '));
   paintCatalog(s, items);
   paintMods(s);
+  updateMini(s);
 }
 const modPairs = [
   ['空间不足', '模组安装时可能同时保留下载包、解压文件和原版本。先看游戏盘与系统盘的可用空间，再检查同盘备份和补丁缓存。没有已确认的固定空间门槛。'],
@@ -1422,12 +1490,14 @@ async function poll() {
       if (!initialized) {
         document.body.classList.remove('loading');
         initialized = true;
+        if (host) host.postMessage('ready');
         if (data.noticeRequired) showNotice();
       }
     }
   } catch {
     if (!closed && !sim) {
       document.body.classList.remove('loading');
+      if(document.body.classList.contains('compact'))compact(false);
       text('title', '本机服务未连接');
       text('message', '请重新打开助手，使用新打开的页面。');
       bind('main', '重试连接', poll);
@@ -1436,6 +1506,47 @@ async function poll() {
   } finally {
     polling = false;
   }
+}
+const host = window.chrome?.webview;
+$('browser').hidden = !host;
+$('browser').onclick = () => host?.postMessage('browser');
+function compact(on) {
+  if (on) compact.scroll=window.scrollY;
+  document.body.classList.toggle('compact', on);
+  host?.postMessage(on ? 'mini' : 'full');
+  if (on) { window.scrollTo(0,0); $('full').focus(); }
+  else { $('miniBtn').focus({preventScroll:true}); window.scrollTo(0,compact.scroll||0); }
+}
+$('miniBtn').onclick = () => compact(true);
+$('full').onclick = () => compact(false);
+$('miniPause').onclick = () => {
+  if ((sim || actual).phase !== 'download' || $('main').disabled) return;
+  $('miniPause').disabled = true;
+  $('main').click();
+};
+document.addEventListener('keydown', e => {
+  if (e.key==='Escape' && document.body.classList.contains('compact')) compact(false);
+});
+function updateMini(s) {
+  const p=s.phase;
+  const needsAttention=['auth','review'].includes(p) || !!s.noticeRequired;
+  if (document.body.classList.contains('compact') && ['error','blocked','missing'].includes(p) && updateMini.last!==p) compact(false);
+  updateMini.last=p;
+  $('miniBtn').disabled=needsAttention || !$('designer').hidden;
+  if (needsAttention && document.body.classList.contains('compact')) compact(false);
+  const key=p==='finished'?'verify':p;
+  const total=s.totals?.[key] || 0, done=p==='finished'?total:s.done?.[key]||0;
+  const percent=total ? Math.max(0,Math.min(100,done*100/total)) : 0;
+  $('miniDemo').hidden=!sim;
+  $('miniTitle').textContent=$('title').textContent;
+  $('miniRate').textContent=s.speed && !s.paused && s.busy && ['patch','verify','download','old'].includes(p) ? bytes(s.speed)+'/s' : '';
+  $('miniBytes').textContent=total ? bytes(done)+' / '+bytes(total) : tr(s.busy?'等待进度数据':'暂无任务');
+  $('miniPercent').textContent=total ? Math.floor(percent)+'%' : '';
+  if(!total && s.busy)$('miniP').removeAttribute('value');
+  else $('miniP').value=percent;
+  $('miniPause').hidden=p!=='download';
+  $('miniPause').disabled=$('main').disabled;
+  text('miniPause',s.paused?'继续下载':'暂停下载');
 }
 poll();
 setInterval(poll, 1100);

@@ -16,6 +16,9 @@ const resources = {
   '/terminal.js': ['terminal.js', 'text/javascript; charset=utf-8'],
   '/terminal.css': ['terminal.css', 'text/css; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/themes.js': ['themes.js', 'text/javascript; charset=utf-8'],
+  '/themes.css': ['themes.css', 'text/css; charset=utf-8'],
+  '/scorched.png': ['scorched.png', 'image/png'],
   '/island.svg': ['island.svg', 'image/svg+xml'],
 };
 function open(controller) {
@@ -44,11 +47,23 @@ function open(controller) {
           200,
           mime,
           sea.isSea()
-            ? sea.getAsset(file, 'utf8')
+            ? file.endsWith('.png') ? Buffer.from(sea.getAsset(file)) : sea.getAsset(file, 'utf8')
             : fs.readFileSync(path.join(__dirname, '../web', file)),
         );
       }
       if (req.headers['x-ark-page'] !== nonce) return deny();
+      if (req.url === '/appearance') {
+        if (req.method === 'GET') return reply(200, 'application/json', JSON.stringify(controller.appearance()));
+        if (req.method !== 'POST' || req.headers.origin !== origin || req.headers['content-type'] !== 'application/json') return deny();
+        const chunks=[];
+        let size=0;
+        for await (const chunk of req) {
+          if ((size+=chunk.length)>17*1024**2) return deny();
+          chunks.push(chunk);
+        }
+        controller.saveAppearance(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        return reply(200,'application/json','{}');
+      }
       if (req.method === 'GET' && req.url === '/progress') {
         const { phase, done, totals, speed, trace, paused, language } = controller.state;
         return reply(200, 'application/json', JSON.stringify({ phase, done, totals, speed, trace, paused, language }));
@@ -113,11 +128,23 @@ async function start() {
       : 'ARK Update Assistant  |  Windows x64\nKeep this window open during updates. Do not share the local link.\n') +
       (process.argv.includes('--no-browser') ? url : ''),
   );
-  const reopen = () => spawn(system('rundll32'), ['url.dll,FileProtocolHandler', url], {
+  const manual = () => console.log((c.state.language==='zh'
+    ? '如果浏览器没有打开，请复制以下地址至浏览器。仅限本机使用，请勿分享。\n'
+    : 'If the browser did not open, copy this private local address into it. Do not share it.\n')+url);
+  const reopen = () => {
+    const browser = spawn(system('rundll32'), ['url.dll,FileProtocolHandler', url], {
       windowsHide: true,
       stdio: 'ignore',
-    }).unref();
-  if (!process.argv.includes('--no-browser')) reopen();
+    });
+    browser.on('error',()=>{});
+    browser.unref();
+    manual();
+  };
+  let panel;
+  if (!process.argv.includes('--no-browser')) {
+    if (process.argv.includes('--browser')) reopen();
+    else panel=require('./panel').launch({url,server,controller:c,browser:reopen,manual});
+  }
   if (process.stdin.isTTY && process.stdout.isTTY) {
     console.log(c.state.language === 'zh'
       ? '输入字母并回车  [R] 打开面板  [S] 任务状态  [Q] 空闲时退出  ·  登录时暂停快捷键'
@@ -130,7 +157,8 @@ async function start() {
         require('../web/i18n').translate(c.state.message,c.state.language));
     };
     // Only the password prompt owns stdin while authorizing.
-    c.onAuth = active => {
+    c.onAuth = (active,password) => {
+      if(!active || password)panel?.auth(active);
       if (active) { process.stdin.off('data',handle); process.stdin.pause(); }
       else if (!process.stdin.listeners('data').includes(handle)) {
         process.stdin.on('data',handle);

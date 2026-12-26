@@ -657,3 +657,92 @@ test('a single Steam cache readback fault is repaired from memory without a seco
   assert.deepEqual([calls,writes,total],[1,2,2]);
   assert.equal(E.cached(g,j,op).toString(),'XYZ');
 });
+
+test('idle 1044 salvages truncated file then resumes after interrupted commit',async t=>{
+  const {s,run,root,file}=missingState(t,1044);
+  fs.writeFileSync(path.join(root,'dlc.bin'),'J');
+  await run('scan');assert.equal(s.phase,'ready',s.message);
+  await run('start');assert.equal(s.phase,'review',s.message);assert.equal(s.repair.files,1);
+  t.mock.method(E,'commit',E.commit).mock.mockImplementationOnce(()=>{throw Error('stop before commit')});
+  await run('confirm-skip');assert.equal(s.phase,'error');
+  await run('scan');assert(s.recovery,s.message);await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');
+});
+test('matching build with different depot ids rechecks content and refuses lower target',async t=>{
+  const {s,run,file,text}=fixture(t);
+  fs.writeFileSync(file,text.replace('"buildid" "10"','"buildid" "12"'));
+  await run('scan');assert.equal(s.diagnostic.code,'ARK-3301');
+  fs.writeFileSync(file,text.replace('"buildid" "10"','"buildid" "11"'));
+  await run('scan');assert.equal(s.phase,'ready',s.message);
+  await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+});
+test('slow command forwarding grows batches without simultaneous Steam commands',async t=>{
+ const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),data=new Map(),sizes=[];
+ for(let i=0;i<85;i++){const b=Buffer.from([i]),sha=L.sha(b);data.set(sha,b);downloads.set(sha,{sha,file:'game',len:1,compressed:1});}
+ let now=0,busy=false;
+ await downloader(g,[{downloads,d}],()=>{},async()=>{},()=>{},{
+   now:()=>now,authenticate:async()=>{},sleep:async ms=>{now+=ms},send:async(_,args)=>{
+     assert(!busy);busy=true;
+     const batch=args.slice(4).filter((_,i)=>i%4===3);sizes.push(batch.length);
+     for(const sha of batch)fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk'),data.get(sha));
+     now+=155;busy=false;
+   }});
+ assert(Math.max(...sizes)>9 && Math.max(...sizes)<=36);
+});
+
+test('restore a missing file from an unchanged depot without changing its installed manifest',async t=>{
+ const {s,run,root,file}=missingState(t,566);
+ fs.unlinkSync(path.join(root,'unknown.bin'));
+ await run('scan');assert.equal(s.phase,'ready',s.message);
+ await run('start');await run('confirm-skip');
+ assert.equal(s.phase,'finished',s.message);
+ assert.equal(fs.readFileSync(path.join(root,'unknown.bin'),'utf8'),'CCC');
+ assert.equal(L.parse(fs.readFileSync(file,'utf8')).depots[2].old,'102');
+});
+test('already current build with missing content can restore the missing file alone',async t=>{
+ const {s,run,root,file,text,sent}=fixture(t);
+ fs.writeFileSync(file,text.replace('"518"','"566"').replace('"11"','"10"'));
+ D.targets.mock.mockImplementation(()=>({build:'10',changed:[]}));
+ fs.unlinkSync(path.join(root,'dlc.bin'));
+ await run('scan');assert.equal(s.phase,'ready',s.message);
+ await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+ assert.deepEqual(sent,[2849450]);assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'BBB');
+});
+test('replacement after inspection cannot reuse preflight evidence',async t=>{
+ const {s,run,root,file,text}=fixture(t);
+ await run('scan');await run('start');assert.equal(s.phase,'review');
+ const p=path.join(root,main);fs.unlinkSync(p);fs.writeFileSync(p,'ZZZ');
+ await run('confirm-skip');assert.equal(s.diagnostic.code,'ARK-4001');
+ assert.equal(fs.readFileSync(file,'utf8'),text);assert.equal(fs.readFileSync(p,'utf8'),'ZZZ');
+});
+
+test('unchanged but truncated file in a changed depot is repaired alongside a missing file',async t=>{
+ const {s,run,root,store}=missingState(t,566);
+ for(const gid of [100,200]){
+   const p=path.join(store,'2399831_'+gid+'.manifest'),m=JSON.parse(fs.readFileSync(p));
+   m.files.push({...m.files[0],filename:'extra.ucas',sha_content:L.sha('AAA'),chunks:[{offset:0,cb_original:3,cb_compressed:3,sha:L.sha('AAA')}]});
+   fs.writeFileSync(p,JSON.stringify(m));
+ }
+ const get=L.locate;
+ const {steam}=get();
+
+ const acf=path.join(steam,'steamapps','appmanifest_2399830.acf');
+ fs.writeFileSync(acf,fs.readFileSync(acf,'utf8').replace('"size" "3"','"size" "6"').replace('"SizeOnDisk" "9"','"SizeOnDisk" "12"'));
+ fs.writeFileSync(path.join(root,'extra.ucas'),'A');
+ fs.unlinkSync(path.join(root,'dlc.bin'));
+ await run('scan');await run('start');assert.equal(s.phase,'review',s.message);
+ await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+ assert.equal(fs.readFileSync(path.join(root,'extra.ucas'),'utf8'),'AAA');
+});
+
+test('same build, corrupt flag and damaged same-size DLC are repairable',async t=>{
+ const {s,run,root,file,text,sent}=fixture(t);
+ fs.writeFileSync(file,text.replace('"518"','"132"').replace('"11"','"10"'));
+ D.targets.mock.mockImplementation(()=>({build:'10',changed:[]}));
+ fs.writeFileSync(path.join(root,'dlc.bin'),'BAD');
+ await run('scan');assert.equal(s.phase,'ready',s.message);
+ await run('start');assert.equal(s.phase,'review',s.message);
+ assert.equal(s.totals.download,3);assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'BAD');
+ await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+ assert.deepEqual(sent,[2849450]);assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'BBB');
+});
