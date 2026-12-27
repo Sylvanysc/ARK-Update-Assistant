@@ -552,6 +552,13 @@ async function captureDialog(dialog, path) {
     assert.match(await page.locator('#modal').innerText(),/Verify integrity/);
     await page.locator('#close').click();
     c.state.phase='error';
+    const beforeRetryMode=c.state.mode;
+    c.state.mode='client';
+    c.state.diagnostic={stage:'下载数据',code:'ARK-3304'};
+    c.state.message='Steam 未返回可验证的数据块。缓存已保留，请检查下载页或切换独立下载。';
+    await page.waitForFunction(()=>document.querySelector('#main').textContent.includes('Rescan and resume'));
+    await english('#message');
+    c.state.mode=beforeRetryMode;
     c.state.diagnostic={stage:'检查原始文件',code:'ARK-4001'};
     c.state.failedFile='test.ucas';
     c.state.message='原文件校验失败，请使用 Steam 验证游戏完整性';

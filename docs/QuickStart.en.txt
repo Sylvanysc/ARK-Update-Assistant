@@ -1,4 +1,10 @@
-ARK Update Assistant · Windows x64 · v0.9.0
+ARK Update Assistant · Windows x64 · v0.9.1
+
+Resuming a download
+
+Keep Steam signed in and pause the ARK update in Steam. The assistant continues with other chunks when possible and automatically retries missing ones.
+For ARK-3304, choose Rescan and resume, then review the backup choice. Keep the cache. To switch to independent downloads, exit Steam when prompted.
+The same patch can reuse checks for unchanged source files and chunks. Replaced files, different manifests, missing records or interrupted writes may require fresh checks. Do not interrupt writes.
 
 If a Steam update stopped halfway
 

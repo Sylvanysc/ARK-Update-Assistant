@@ -42,17 +42,21 @@ function fixture(t,all=false){
       const [cmd,app,id,hash]=args.slice(k,k+4);
       assert.equal(app,'2399830');assert.equal(cmd,'+download_chunk');
       sent.push(+id);
+      if(runtime.drop===+id)continue;
       fs.writeFileSync(path.join(content,app+'_'+id+'_'+hash+'.chunk'),data.get(hash));
     }
   };
-  t.mock.method(D,'download',(...args)=>downloader(...args,{send,authenticate:async()=>{},sleep:async()=>{}}));
+  let clock=0;
+  t.mock.method(D,'download',(g,jobs,step,gate,show,options)=>downloader(g,jobs,step,gate,show,{
+    ...options,send:runtime.send||send,authenticate:async()=>{},now:()=>clock,sleep:async ms=>{clock+=ms;}
+  }));
   t.mock.method(D,'shutdown',async()=>{runtime.steam=runtime.active=false;});
   const c=create(profile(steam),'zh-CN'),s=c.state;
   c.action('notice-once');
   async function run(key){
     c.action(key);
     for(let i=0;i<1000;i++){
-      if(!s.busy||key==='start'&&s.phase==='review')return;
+      if(!s.busy||['start','retry-client'].includes(key)&&s.phase==='review')return;
       await new Promise(r=>setTimeout(r,10));
     }
     assert.fail('stalled '+s.message);
@@ -745,4 +749,219 @@ test('same build, corrupt flag and damaged same-size DLC are repairable',async t
  assert.equal(s.totals.download,3);assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'BAD');
  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
  assert.deepEqual(sent,[2849450]);assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'BBB');
+});
+
+test('091 client stays active: delay a missing chunk, finish later depots, then fill the hole',async t=>{
+  const {runtime,s,run,sent,root}=fixture(t,true);
+  runtime.drop=2849450;
+  const original=D.download;
+  t.mock.method(D,'download',(...args)=>{
+    const options=args[5],report=options.report;
+    options.report=reason=>{report(reason);if(reason==='tail')runtime.drop=null;};
+    return original(...args);
+  });
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+  assert.deepEqual(sent,[2399831,2849450,2849450,2849450,9999999,2849450]);
+  assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+});
+test('091 real controller: persistent timeout, rescan and resume reuses checks and cached data',async t=>{
+  const {runtime,s,run,sent,root,work,file,text}=fixture(t);
+  runtime.drop=2849450;
+  const digest=E.digest,read=fs.readFileSync;
+  let checks=0,reads=0;
+  t.mock.method(E,'digest',(...args)=>{checks++;return digest(...args)});
+  t.mock.method(fs,'readFileSync',(p,...args)=>{
+    if(String(p).startsWith(work)&&String(p).endsWith('.chunk'))reads++;
+    return read(p,...args);
+  });
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.diagnostic.code,'ARK-3304');assert(runtime.active);
+  assert.equal(checks,2);assert.equal(sent.length,6);
+  assert.equal(read(file,'utf8'),text);assert(!fs.existsSync(path.join(work,'started.json')));
+  assert.equal(read(path.join(root,main),'utf8'),'AAA');
+  runtime.drop=null;sent.length=0;reads=0;
+  await run('retry-client');assert.equal(s.phase,'review',s.message);
+  assert.equal(s.repair.skipped,6);assert.equal(checks,2);
+  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
+  assert.deepEqual(sent,[2849450]);assert.equal(checks,2);
+  assert.equal(read(path.join(root,main),'utf8'),'XYZ');
+  // Previous chunk read at write time only; new one is also checked on arrival.
+  assert.equal(reads,3);
+});
+test('091 command error accepts a late delivery without repeating it',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0];
+  const sha=L.sha('abc'),downloads=new Map([[sha,{len:3,compressed:3,sha}]]);
+  let now=0,calls=0;
+  await downloader(g,[{d,downloads}],()=>{},async()=>{},()=>{},{
+    authenticate:async()=>{}, now:()=>now, sleep:async ms=>{now+=ms;},
+    send:async()=>{
+      if(++calls===2)fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk'),'abc');
+      throw D.problem(3304);
+    }
+  });
+  assert.equal(calls,2);
+});
+test('091 corrupted first probe yields to pending requests; cancellation during the tail never writes',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map();
+  const keys=['a','b','c'].map(x=>L.sha(x));
+  for(const sha of keys)downloads.set(sha,{sha,len:1,compressed:1});
+  let now=0,cancel=false;const sent=[];
+  await assert.rejects(downloader(g,[{d,downloads}],()=>{},async()=>{if(cancel)throw Error('cancel');},()=>{},{
+    authenticate:async()=>{},now:()=>now,sleep:async ms=>{now+=ms;},
+    report:reason=>{if(reason==='tail')cancel=true;},
+    send:async(_,args)=>{
+      for(let i=7;i<args.length;i+=4){
+        const sha=args[i],n=keys.indexOf(sha);sent.push(n);
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk'),'xbc'[n]);
+      }
+    }
+  }),/cancel/);
+  assert.deepEqual(sent,[0,1,2,0,0]);
+});
+
+test('091 one silent block across a long queue recovers after three misses without double counting',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),data=new Map();
+  for(let i=0;i<160;i++){
+    const b=Buffer.alloc(256,i),sha=L.sha(b);
+    downloads.set(sha,{sha,len:b.length,compressed:128,file:'big'});
+    data.set(sha,b);
+  }
+  const lost=[...downloads.keys()][5],attempts=new Map(),status=[];
+  let clock=0,done=0,net=0;
+  await downloader(g,[{d,downloads}],(n,_,f,received)=>{done+=n;net+=received;},async()=>{},()=>{},{
+    now:()=>clock,sleep:async ms=>{clock+=ms;},authenticate:async()=>{},onRetry:v=>status.push(v),
+    send:async(_,args)=>{
+      for(let k=7;k<args.length;k+=4){
+        const sha=args[k],n=(attempts.get(sha)||0)+1;
+        attempts.set(sha,n);
+        if(sha===lost && n<=3)continue;
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+sha+'.chunk'),data.get(sha));
+      }
+    }
+  });
+  assert.equal(done,160*128);assert.equal(net,done);
+  assert.equal(attempts.size,160);assert.equal(attempts.get(lost),4);
+  assert.equal([...attempts.values()].filter(x=>x>1).length,1);
+  assert.equal(status[0],true);assert.equal(status.at(-1),false);
+});
+
+
+// Fault injection uses a temporary Steam library and virtual time only.
+function networkFaults(t,count){
+  const f=fixture(t),g=f.get(),d=g.depots[0],downloads=new Map(),payload=new Map(),attempts=new Map();
+  for(let n=0;n<count;n++){
+    const data=Buffer.alloc(512);data.writeUInt32LE(n);
+    const sha=L.sha(data);payload.set(sha,data);
+    downloads.set(sha,{sha,len:data.length,compressed:256,file:'sim.ucas'});
+  }
+  const keys=[...downloads.keys()],job={d,downloads};
+  const file=sha=>path.join(f.content,L.APP+'_'+d.id+'_'+sha+'.chunk');
+  const deliver=sha=>fs.writeFileSync(file(sha),payload.get(sha));
+  let clock=0,done=0;
+  const run=async({send,gate,sleep,report}={})=>{
+    await downloader(g,[job],n=>{done+=n;},gate||(()=>{}),()=>{},{
+      now:()=>clock,authenticate:async()=>{},report,
+      sleep:async ms=>{clock+=ms;await sleep?.(clock);},
+      send:async(_,args)=>{
+        const batch=args.slice(7).filter((_,k)=>k%4===0);
+        for(const sha of batch)attempts.set(sha,(attempts.get(sha)||0)+1);
+        if(send)await send(batch);
+        else batch.forEach(deliver);
+      }
+    });
+    assert.equal(done,256*count);
+    for(const [sha,op] of downloads)assert.deepEqual(E.cached(g,job,op),payload.get(sha));
+  };
+  return {...f,g,job,keys,attempts,deliver,file,run,advance:ms=>{clock+=ms;}};
+}
+test('fault: two-minute pause and partial late delivery do not time out a healthy request',async t=>{
+  const f=networkFaults(t,1),key=f.keys[0];
+  let paused=false,ready=false;
+  await f.run({
+    send:()=>{fs.writeFileSync(f.file(key),'partial');ready=true;},
+    gate:()=>{if(ready&&!paused){paused=true;f.advance(120000);}},
+    sleep:()=>f.deliver(key)
+  });
+  assert(paused);assert.equal(f.attempts.get(key),1);
+});
+test('fault: complete batch lost and another command reports failure after partial delivery',async t=>{
+  const f=networkFaults(t,85),lost=new Set(),reasons=[];
+  let calls=0;
+  await f.run({report:r=>reasons.push(r),send:batch=>{
+    calls++;
+    if(calls===2){batch.forEach(k=>lost.add(k));return;}
+    if(calls===3){
+      batch.slice(0,3).forEach(f.deliver);
+      batch.slice(3).forEach(k=>lost.add(k));
+      throw D.problem(3304);
+    }
+    batch.forEach(f.deliver);
+  }});
+  assert(lost.size>=9);
+  for(const [sha,n] of f.attempts)assert.equal(n,lost.has(sha)?2:1);
+  assert(reasons.includes('command'));assert(reasons.includes('silent'));
+});
+test('fault: Steam closes during transfer, stop retrying before issuing more requests',async t=>{
+  const f=networkFaults(t,4);
+  await assert.rejects(f.run({send:()=>{f.runtime.steam=f.runtime.active=false;}}),{code:'ARK-3302'});
+  assert.equal(f.attempts.size,1);
+});
+test('fault: queued ARK target changes while a block is outstanding',async t=>{
+  const f=networkFaults(t,3);
+  await assert.rejects(f.run({send:batch=>{
+    batch.forEach(f.deliver);
+    fs.writeFileSync(f.g.file,f.text.replace('"TargetBuildID" "11"','"TargetBuildID" "12"'));
+  }}),{code:'ARK-3303'});
+  assert.equal(f.attempts.size,1);
+});
+test('fault: game volume loses space after confirmation, no game write or commit',async t=>{
+  const {s,run,work,file,text,root,runtime}=fixture(t);
+  const stat=fs.statfsSync;
+  t.mock.method(fs,'statfsSync',(p,...args)=>p===root && !runtime.active?{bavail:0,bsize:4096}:stat(p,...args));
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.diagnostic?.code,'ARK-2001');
+  assert(!fs.existsSync(path.join(work,'started.json')));
+  assert.equal(fs.readFileSync(file,'utf8'),text);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
+});
+test('fault: earlier depot cache corrupted while waiting for DLC is repaired before Steam shutdown',async t=>{
+  const {runtime,run,s,work,content,sent,root}=fixture(t);
+  const first=path.join(work,'2399831',L.sha('XYZ')+'.chunk');
+  runtime.send=async(_,args)=>{
+    const id=+args[6];sent.push(id);
+    if(id===2849450)fs.writeFileSync(first,'BAD');
+    fs.writeFileSync(path.join(content,'2399830_'+id+'_'+args[7]+'.chunk'),id===2399831?'XYZ':'JKL');
+  };
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+  assert.deepEqual(sent,[2399831,2849450,2399831]);
+  assert.equal(s.done.download,s.totals.download);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
+});
+test('fault: two depots delayed to tail, do not request completed base files again',async t=>{
+  const {runtime,run,s,content,sent}=fixture(t,true);
+  runtime.send=async(_,args)=>{
+    const id=+args[6];sent.push(id);
+    if(id!==2399831 && sent.filter(x=>x===id).length<4)return;
+    fs.writeFileSync(path.join(content,'2399830_'+id+'_'+args[7]+'.chunk'),({2399831:'XYZ',2849450:'JKL',9999999:'RST'})[id]);
+  };
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+  assert.deepEqual(sent,[2399831,2849450,2849450,2849450,9999999,9999999,9999999,2849450,9999999]);
+});
+
+test('fault: corruption recurs during cache repair, stop without a write or retry loop',async t=>{
+  const {runtime,run,s,work,content,sent,root}=fixture(t);
+  runtime.send=async(_,args)=>{
+    const id=+args[6];sent.push(id);
+    if(id===2849450)fs.writeFileSync(path.join(work,'2399831',L.sha('XYZ')+'.chunk'),'BAD');
+    if(sent.length===3)fs.writeFileSync(path.join(work,'2849450',L.sha('JKL')+'.chunk'),'BAD');
+    fs.writeFileSync(path.join(content,'2399830_'+id+'_'+args[7]+'.chunk'),id===2399831?'XYZ':'JKL');
+  };
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.diagnostic?.code,'ARK-3304');
+  assert.deepEqual(sent,[2399831,2849450,2399831]);
+  assert(!fs.existsSync(path.join(work,'started.json')));
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
 });

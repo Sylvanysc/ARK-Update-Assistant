@@ -74,6 +74,7 @@ function profile(base = process.env.LOCALAPPDATA, crypt = dpapi) {
     }
   }
   return {
+    resumeDir:dir,
     appearance() {
       let map=0, custom=null;
       try{

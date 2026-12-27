@@ -244,15 +244,61 @@ async function shutdown(g, gate){
 // Keep a bounded set of in-flight files. Preserve pre-existing Steam files,
 // and retry only stable, invalid outputs. Never clear content/.
 async function download(g,jobs,step,gate,show,options={}){
-  const {send=invoke,authenticate=authenticateBinary,now=Date.now,sleep=delay}=options;
+  // Validate all depots together, after the last deferred batch. A previously
+  // completed cache file may have changed during a long DLC download.
+  const receipts=new Map(jobs.map(j=>[j.d.id,new Map()]));
+  const started=await transfer(g,jobs,step,gate,show,options,receipts);
+  for(let pass=0;pass<2;pass++){
+    const repair=[];
+    let checked=0,missing=0;
+    await gate();
+    for(const j of jobs){
+      const downloads=new Map(),stamps=receipts.get(j.d.id);
+      for(const op of j.downloads.values()){
+        if(++checked%64===0){await delay(0);await gate();}
+        if(E.cacheReady(g,j,op,stamps))continue;
+        if(!started || pass || ++missing>36)throw problem(3304);
+        downloads.set(op.sha,op);
+      }
+      if(downloads.size)repair.push({...j,downloads});
+    }
+    if(!repair.length)return;
+    options.report?.('invalid');
+    options.onRetry?.(true);
+    // Replacement network traffic counts toward speed, not progress.
+    await transfer(g,repair,(_,d,file,n)=>step(0,d,file,n),gate,show,options,receipts);
+    options.onRetry?.(false);
+  }
+}
+async function transfer(g,jobs,step,waitForResume,show,options,receipts){
+  const {send=invoke,authenticate=authenticateBinary,now:clock=()=>performance.now(),sleep=delay}=options;
+  // Exclude time spent in the pause gate from both delivery and stability
+  // timers. A dispatch may also finish asynchronously while paused.
+  let excluded=0,waiting;
+  const now=()=>(waiting??clock())-excluded;
+  async function gate(){
+    waiting=clock();
+    try{await waitForResume();}
+    finally{excluded+=clock()-waiting;waiting=undefined;}
+  }
   const dir=path.join(g.steam,'steamapps','content');
   L.plain(path.dirname(dir),true);
   if(fs.existsSync(dir))L.plain(dir,true);
-  let started=false,checked=0;
-  for(const j of jobs){
+  let started=false,checked=0,verified=0;
+  const retrying=new Set();
+  const maxOutstanding=36,firstPass=3,extraPass=2;
+  const queue=jobs.map(job=>({job,tail:false}));
+  for(const {job:j,tail} of queue){
+    const missing=new Map();
+    if(tail){
+      options.report?.('tail');
+      // Let slow Steam writes settle. Keep cancellation responsive.
+      for(let i=0;i<8;i++){await gate();await sleep(250);}
+    }
     const cacheDir=path.join(g.work,String(j.d.id));
     L.folder(cacheDir);
-    const volume=L.plainExact(cacheDir,true).dev,stamps=new Map();
+    const volume=L.plainExact(cacheDir,true).dev,stamps=receipts.get(j.d.id);
+    stamps.index=require('./resume').open(options.resumeDir,g,j,'chunks');
     // Stream the cache scan so the first missing block starts the network
     // immediately. Never allocate one outstanding request per manifest chunk.
     const pending=j.downloads.values(),active=new Map(),writes=new Set();
@@ -287,6 +333,7 @@ async function download(g,jobs,step,gate,show,options={}){
       }
       const age=now()-row.sent;
       if(fs.existsSync(row.file))return age>=45000;
+      if(row.commandFailed)return now()-row.failedAt>=1000*row.attempts;
       if(row.attempts===1 && arrivals-row.baseline>=18 && age>=5000)return true;
       return age>=(probed?[12000,16000,20000]:[8000,12000,20000])[row.attempts-1];
     }
@@ -307,6 +354,8 @@ async function download(g,jobs,step,gate,show,options={}){
         }catch{/* A retained Steam copy is harmless. */}
       }
       restore(file);
+      verified++;
+      if(retrying.delete(file) && !retrying.size)options.onRetry?.(false);
       step(op.compressed,j.d,op.file,row.attempts?op.compressed:0);
     }
     async function collect(row){
@@ -331,13 +380,14 @@ async function download(g,jobs,step,gate,show,options={}){
       }
       return true;
     }
-    // A client can accept the command and still return no file. Probe each
-    // depot first and retry stalled rows before dispatching more work.
+    // New deliveries take priority over isolated failures. A bounded FIFO
+    // prevents unbounded requests if a whole route goes silent.
     // Steam controls the transport. Keep its queue fed without spawning
     // parallel Steam processes or issuing a large backlog on a slow route.
     let batchLimit=9,dispatchCost=0;
     let probed=false,window=18,delivered=0,poll=12,arrivals=0,largest=0;
     const retry=[];
+    let noDelivery=0,lastClientCheck=-Infinity;
     try{
       while(!exhausted||active.size||retry.length){
         await gate();
@@ -358,16 +408,31 @@ async function download(g,jobs,step,gate,show,options={}){
             if(result.status==='rejected')throw result.reason;
             if(result.value){
               if(now()-row.sent>10000)slow=true;
-              active.delete(row.file);probed=true;completed++;arrivals++;
+              active.delete(row.file);probed=true;completed++;arrivals++;noDelivery=0;
             }else if(retryDue(row)){
-              if(row.attempts>=3)throw problem(3304);
-              active.delete(row.file);retry.push(row);stalled=true;
+              active.delete(row.file);stalled=true;
+              const cause=row.commandFailed?'command':row.bad?'invalid':'silent';
+              retrying.add(row.file);
+              options.onRetry?.(true);
+              options.report?.(cause);
+              if(++noDelivery>=maxOutstanding*firstPass)throw problem(3304);
+              if(row.attempts>=(tail?extraPass:firstPass)){
+                // Only extend the budget for an isolated miss in a working
+                // transfer. Never loop indefinitely on a denied first probe.
+                if(tail || !(verified || arrivals) || retrying.size>maxOutstanding)throw problem(3304);
+                missing.set(row.op.sha,row.op);
+              }else retry.push(row);
             }
           }
           await gate();
           if(writeFailure)throw writeFailure;
         }
         delivered+=completed;
+        if(stalled && now()-lastClientCheck>=5000){
+          const client=L.client();
+          if(!client.active||client.game)throw problem(3302);
+          lastClientCheck=now();
+        }
         if(stalled || slow){
           window=9;batchLimit=9;dispatchCost=0;delivered=0;
         }else if(delivered>=window && window<36){
@@ -387,30 +452,33 @@ async function download(g,jobs,step,gate,show,options={}){
         if((retry.length||!exhausted)&&active.size<=(probed?Math.max(4,window-Math.min(batchLimit,Math.ceil(window*.75))):0)){
           const batch=[],capacity=probed?Math.min(batchLimit,window-active.size):1;
           fill: while((retry.length||!exhausted)&&batch.length<capacity){
-            let row=retry.pop();
+            let row=(exhausted || retry.length>=(probed?maxOutstanding:2) || noDelivery>=maxOutstanding)?retry.shift():null;
             if(!row){
               const item=pending.next();
               if(item.done){exhausted=true;break;}
               const op=item.value;
               largest=Math.max(largest,op.len);
               if(++checked%32===0){await delay(0);await gate();}
-              if(E.cached(g,j,op,stamps)){step(op.compressed,j.d,op.file,0);continue;}
               check(/^[0-9a-f]{40}$/.test(op.sha)&&Number.isSafeInteger(j.d.id),'Invalid chunk');
               const file=path.join(dir,L.APP+'_'+j.d.id+'_'+op.sha+'.chunk');
+              if(E.cacheHit(g,j,op,stamps)){
+                if(retrying.delete(file) && !retrying.size)options.onRetry?.(false);
+                verified++;step(op.compressed,j.d,op.file,0);continue;
+              }
               row={op,file,existing:fs.existsSync(file),attempts:0};
             }
             if(fs.existsSync(row.file)){
               const cap=largest<65536?4:Math.min(slots,E.transferCapacity(largest,0));
               while(writes.size>=cap)await Promise.race(writes);
               if(writeFailure)throw writeFailure;
-              if(await collect(row))continue;
+              if(await collect(row)){if(row.attempts)probed=true;noDelivery=0;continue;}
               // A short result can still be an in-progress write. Observe it
               // before taking it out of the way of download_chunk.
               const start=now();
               while(!settled(row) && fs.existsSync(row.file)){
                 if(now()-start>=15000)throw problem(3304);
                 await sleep(250);await gate();
-                if(await collect(row))continue fill;
+                if(await collect(row)){if(row.attempts)probed=true;noDelivery=0;continue fill;}
               }
             }
             batch.push(row);
@@ -439,15 +507,25 @@ async function download(g,jobs,step,gate,show,options={}){
               }
             }
             row.bad=null;
+            row.commandFailed=false;
             row.sent=now();row.baseline=arrivals;row.attempts++;active.set(row.file,row);
           }
           show(active.size);
           const start=now();
-          const sent=Promise.resolve(send(g,command(g,j.d,batch.map(row=>row.op)))).then(()=>{
+          const args=command(g,j.d,batch.map(row=>row.op));
+          const sent=Promise.resolve().then(()=>send(g,args)).then(()=>{
             const cost=now()-start;
             dispatchCost=dispatchCost?0.6*dispatchCost+0.4*cost:cost;
             if(dispatchCost>=90 && !stalled && !slow)batchLimit=Math.min(36,batchLimit+9);
             else if(dispatchCost<60)batchLimit=Math.max(9,batchLimit-9);
+          },err=>{
+            if(err.code!=='ARK-3304')throw err;
+            // A timed-out command may still have handed off some requests.
+            // Poll those files before reissuing only the missing ones.
+            window=batchLimit=9;dispatchCost=delivered=0;
+            for(const row of batch)if(active.get(row.file)===row){
+              row.commandFailed=true;row.failedAt=now();
+            }
           });
           if(!probed)await sent;
           else dispatch=Promise.resolve(sent).catch(e=>{writeFailure??=e;}).finally(()=>{dispatch=null;});
@@ -459,14 +537,14 @@ async function download(g,jobs,step,gate,show,options={}){
     }finally{
       await dispatch;
       await Promise.all(writes);
+      stamps.index?.flush();
+      delete stamps.index;
       for(const file of displaced.keys())restore(file);
     }
     if(writeFailure)throw writeFailure;
     await gate();
-    for(const op of j.downloads.values()){
-      if(++checked%64===0){await delay(0);await gate();}
-      if(!E.cacheReady(g,j,op,stamps))throw problem(3304);
-    }
+    if(missing.size)queue.push({job:{...j,downloads:missing},tail:true});
   }
+  return started;
 }
 module.exports={repairJob,repairSelection,problem,optionalDlc,verifyUnchanged,targets,discover,stable,snapshot,download,shutdown,command,authenticateBinary};

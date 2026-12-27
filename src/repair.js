@@ -11,11 +11,37 @@ function recorded(g) {
   const rows=JSON.parse(fs.readFileSync(marker,'utf8'));
   return new Map(rows.filter(r=>Array.isArray(r[6])).map(r=>[r[0],new Set(r[6])]));
 }
+// Store only which chunks matched. Positions and hashes always come from the
+// exact pair of manifests bound to the checkpoint, including duplicate blocks.
+function encode(proof,old,next){
+  if(!proof)return true;
+  const good=new Set(proof.sources),bits=Buffer.alloc(Math.ceil((old.chunks.length+next.chunks.length)/8));
+  let i=0;
+  for(const spec of [old,next])for(const c of spec.chunks){
+    if(good.has(c))bits[i>>3]|=1<<(i&7);
+    i++;
+  }
+  return [proof.actual,bits.toString('base64')];
+}
+function decode([actual,mask],old,next,size){
+  const sources=[],keep=new Set(),bits=Buffer.from(mask,'base64');
+  let i=0;
+  for(const spec of [old,next])for(const c of spec.chunks){
+    if(bits[i>>3]&(1<<(i&7))){
+      sources.push(c);
+      if(spec===next)keep.add(c.offset);
+    }
+    i++;
+  }
+  return {actual,sources,keep,size};
+}
 async function scan(file,old,next,size,gate,progress){
   const sources=[],keep=new Set(),stream=crypto.createHash('sha1');
   // Stream the actual bytes once, including the tail of a truncated block.
   // Simultaneously match both layouts, even if the target boundaries changed.
-  const tracks=[old,next].map(spec=>({chunks:spec.chunks,index:0,hash:null}));
+  const aligned=old.chunks.length===next.chunks.length && old.chunks.every((c,i)=>
+    c.offset===next.chunks[i].offset && c.cb_original===next.chunks[i].cb_original);
+  const tracks=(aligned?[old]:[old,next]).map(spec=>({chunks:spec.chunks,index:0,hash:null}));
   let start=0;
   for await(const buf of fs.createReadStream(file,{highWaterMark:4*1024**2})){
     stream.update(buf);
@@ -37,6 +63,10 @@ async function scan(file,old,next,size,gate,progress){
           sources.push(c);
           if(t===tracks[1])keep.add(c.offset);
         }
+        if(aligned && digest===next.chunks[t.index].sha){
+          sources.push(next.chunks[t.index]);
+          keep.add(c.offset);
+        }
         t.index++;
       }
     }
@@ -46,42 +76,52 @@ async function scan(file,old,next,size,gate,progress){
   L.check(start===size,changed,'ARK-3303');
   return {sources,keep,size,actual:stream.digest('hex')};
 }
-async function repairSources(g,jobs,gate,step,{audit=false,recover=false}={}){
+async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeDir}={}){
   const E=require('./engine'),saved=recover?recorded(g):null;
   const result={files:0,ready:0,reused:0,names:[]};
   for(const j of jobs){
     if(!j.manifests || (recover&&!saved?.has(j.d.id)))continue;
     const {oldM,newM}=j.manifests;
+    const index=!recover && resumeDir ? require('./resume').open(resumeDir,g,j,'sources') : null;
     const old=new Map(oldM.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,P.fileForPatch(f)]));
     const repairs=new Map(),stamps=new Map(),selected=saved?.get(j.d.id);
-    for(const raw of newM.files){
-      if(raw.flags&64)continue;
-      const next=P.fileForPatch(raw),name=next.filename,prev=old.get(name);
-      if(!prev || (selected?!selected.has(name):!audit && !j.suspect?.has(name) && prev.sha_content===next.sha_content && prev.size===next.size))continue;
-      const file=L.confined(g.root,name);
-      if(recover && !fs.existsSync(file))continue; // recovery.prepare rebuilds a missing destination
-      const size=L.installPath(file).size,stamp=L.plainExact(file);
-      const progress=n=>step(n,j.d,name);
-      await gate();
-      // Common case: one sequential digest. Scan per block only if inconsistent.
-      const digest=size===prev.size && !selected?await E.digest(file,async n=>{await progress(n);await gate()}):null;
-      if(digest!==prev.sha_content){
-        L.check(!/\.(ark|arkprofile|arktribe|arktributetribe|sav|bak|mod)$/i.test(name) &&
-          !/^GameUserSettings\.ini$/i.test(path.basename(name)) && !(next.size===0 && size>0),
-          '文件可能为用户配置，已保留原文件。','ARK-4001');
-        const proof=digest && size===next.size && digest===next.sha_content
-          ? {size,actual:digest,sources:next.chunks,keep:new Set(next.chunks.map(c=>c.offset))}
-          : await scan(file,prev,next,size,gate,digest?()=>{}:progress);
-        repairs.set(name,proof);
-        if(size===next.size && proof.actual===next.sha_content)result.ready++;
-        else {
-          result.files++;
-          if(result.names.length<4)result.names.push(path.basename(name));
+    try{
+      for(const raw of newM.files){
+        if(raw.flags&64)continue;
+        const next=P.fileForPatch(raw),name=next.filename,prev=old.get(name);
+        if(!prev || (selected?!selected.has(name):!audit && !j.suspect?.has(name) && prev.sha_content===next.sha_content && prev.size===next.size))continue;
+        const file=L.confined(g.root,name);
+        if(recover && !fs.existsSync(file))continue; // recovery.prepare rebuilds a missing destination
+        const size=L.installPath(file).size,stamp=L.plainExact(file);
+        const progress=n=>step(n,j.d,name);
+        await gate();
+        // Common case: one sequential digest. Scan per block only if inconsistent.
+        const hit=index?.get(name,stamp);
+        if(hit){
+          result.skipped=(result.skipped||0)+size;
+          await progress(size);
         }
+        const digest=hit ? (hit===true?prev.sha_content:null) :
+          size===prev.size && !selected?await E.digest(file,async n=>{await progress(n);await gate()}):null;
+        if(digest!==prev.sha_content){
+          L.check(!/\.(ark|arkprofile|arktribe|arktributetribe|sav|bak|mod)$/i.test(name) &&
+            !/^GameUserSettings\.ini$/i.test(path.basename(name)) && !(next.size===0 && size>0),
+            '文件可能为用户配置，已保留原文件。','ARK-4001');
+          const proof=hit?decode(hit,prev,next,size):digest && size===next.size && digest===next.sha_content
+            ? {size,actual:digest,sources:next.chunks,keep:new Set(next.chunks.map(c=>c.offset))}
+            : await scan(file,prev,next,size,gate,digest?()=>{}:progress);
+          repairs.set(name,proof);
+          if(size===next.size && proof.actual===next.sha_content)result.ready++;
+          else {
+            result.files++;
+            if(result.names.length<4)result.names.push(path.basename(name));
+          }
+        }
+        L.check(E.sameChunk(stamp,L.plainExact(file)),changed,'ARK-3303');
+        if(index && !hit)index.set(name,stamp,encode(repairs.get(name),prev,next));
+        stamps.set(name,stamp);
       }
-      L.check(E.sameChunk(stamp,L.plainExact(file)),changed,'ARK-3303');
-      stamps.set(name,stamp);
-    }
+    }finally{index?.flush();}
     if(repairs.size || selected || j.rebuilt){
       const next=E.makeJob(j.d,oldM,newM,repairs);
       // Keep the original manifest fingerprints and restored file selection.

@@ -354,7 +354,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           if(s.trace.length>80)s.trace.shift();
         }
       }
-    },{audit,recover});
+    },{audit,recover,resumeDir:profile.resumeDir});
+    if(s.repair.skipped)log('已复用未变化文件的校验记录。');
     if(!recover)s.done.old=0;
     E.validatePlan(g,plan.jobs,plan.witnesses);
     plan.totals=E.summarize(plan.jobs);
@@ -600,15 +601,30 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           s.speed=rate(received,s.paused);
         };
         const windowChanged=n=>{s.downloadWindow=n;};
-        if(viaSteam)await desktop.download(g,jobs,progress,gate,windowChanged);
+        if(viaSteam){
+          const reported=new Set();
+          const messages={
+            silent:'部分数据块未按时返回，正在自动重试。',
+            invalid:'部分数据块不完整或校验失败，正在自动重试。',
+            command:'Steam 下载命令未正常返回，正在检查已收到的数据。',
+            tail:'正在补取先前未收到的数据块。'
+          };
+          const report=reason=>{
+            if(!reported.has(reason)){log(messages[reason]);reported.add(reason);}
+          };
+          await desktop.download(g,jobs,progress,gate,windowChanged,{
+            resumeDir:profile.resumeDir,report,onRetry:active=>{s.retrying=active;}
+          });
+        }
         else {
           let staged=0;
-          await E.prefetch(g,jobs,fetch,progress,gate,windowChanged,{...config,onStage:n=>{staged+=n;}});
+          await E.prefetch(g,jobs,fetch,progress,gate,windowChanged,{...config,resumeDir:profile.resumeDir,onStage:n=>{staged+=n;}});
           if(staged)s.reusedStage=staged;
         }
       } finally {
         delete ctx.resetRate;
         clearInterval(tick);
+        delete s.retrying;
         delete s.deliveryLag;
         delete s.downloadWindow;
       }
@@ -700,6 +716,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         s.alert = '更新已完成，部分临时文件未清理。请重新检测后查看缓存管理。';
         log(s.alert);
       }
+      require('./resume').clear(profile.resumeDir,g,jobs);
       phase('finished', '全部变更文件已校验，可重新打开 Steam。');
       const after = health.disk(g.root)?.free;
       if (after != null) {
@@ -853,6 +870,16 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         } else selected = choice || undefined;
         phase('scan','正在检查本机 Steam 库。');
         await scan(true);
+      });
+      return;
+    }
+    if(key==='retry-client'){
+      check(!s.noticeRequired && !s.busy && s.mode==='client' && s.phase==='error' &&
+        s.diagnostic?.code==='ARK-3304','Retry unavailable');
+      phase('scan','正在检查本机 Steam 库。');
+      void task(async()=>{
+        await scan();
+        if(s.phase==='ready' && s.mode==='client' && plan)await update(false,'qr');
       });
       return;
     }

@@ -249,10 +249,27 @@ function validateSource(g, jobs, recover, rebuilding = false) {
 }
 async function digest(file, step) {
   const hash = crypto.createHash('sha1');
-  for await (const part of fs.createReadStream(file, { highWaterMark: 4 * 1024 ** 2 })) {
-    hash.update(part);
-    if (step) await step(part.length);
-  }
+  // Keep one read in flight while hashing the previous span. Reuse buffers
+  // for large archives instead of allocating one for each 4 MiB read.
+  const handle=await fs.promises.open(file,'r');
+  let pending;
+  try{
+    const size=(await handle.stat()).size;
+    const length=Math.min(4*1024**2,Math.max(1,size));
+    let current=Buffer.allocUnsafe(length),next=size>length?Buffer.allocUnsafe(length):current;
+    const read=buf=>handle.read(buf,0,buf.length,null).catch(error=>({error}));
+    pending=read(current);
+    while(true){
+      const {bytesRead,error}=await pending;
+      if(error)throw error;
+      if(!bytesRead)break;
+      if(next!==current)pending=read(next);
+      hash.update(current.subarray(0,bytesRead));
+      if(step)await step(bytesRead);
+      if(next===current)pending=read(next);
+      [current,next]=[next,current];
+    }
+  }finally{await pending;await handle.close();}
   return hash.digest('hex');
 }
 // Only a successful old-file pass under the same exclusive handles can
@@ -295,8 +312,20 @@ function sameChunk(a,b) {
   return a.dev===b.dev && a.ino===b.ino && a.size===b.size &&
     a.mtimeNs===b.mtimeNs && a.ctimeNs===b.ctimeNs && a.birthtimeNs===b.birthtimeNs;
 }
-// Scope stamps to a single transfer pass. A later run or actual write always
-// hashes its input. New arrivals still get a read-back after the disk flush.
+// Only the download queue may skip a previously verified read. Writers
+// always call cached() without a checkpoint and hash the bytes they consume.
+function cacheHit(g,j,op,stamps){
+  const file=cacheFile(g,j,op);
+  if(stamps.index){
+    if(!fs.existsSync(file))return false;
+    const st=plainExact(file);
+    if(st.size===BigInt(op.len) && stamps.index.get(op.sha,st)){
+      stamps.set(op.sha,stamp(st));
+      return true;
+    }
+  }
+  return !!module.exports.cached(g,j,op,stamps);
+}
 function cached(g, j, op, stamps) {
   const p = cacheFile(g, j, op);
   if (!fs.existsSync(p)) return null;
@@ -305,6 +334,7 @@ function cached(g, j, op, stamps) {
   const b = fs.readFileSync(p);
   if (b.length!==op.len || sha(b)!==op.sha) return null;
   stamps?.set(op.sha,stamp(st));
+  stamps?.index?.set(op.sha,st);
   return b;
 }
 // Read new arrivals back while later requests are in flight. Keep the
@@ -321,6 +351,7 @@ async function verifyStored(g,j,op,stamps) {
     const bytes=await readAt(h,0,op.len);
     if(bytes.length!==op.len || sha(bytes)!==op.sha)return false;
     stamps.set(op.sha,stamp(st));
+    stamps.index?.set(op.sha,st);
     return true;
   } catch(e) {
     if(e.code==='ENOENT')return false;
@@ -419,9 +450,11 @@ async function stagedBlock(g,op){
 }
 async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, options={}) {
   const manual=options.parallel || 0, now=options.now || (()=>performance.now());
+  const receipts=[];
   for (const j of jobs) {
     folder(path.join(g.work, String(j.d.id)));
     const iter = j.downloads.values(), stamps = new Map();
+    stamps.index=require('./resume').open(options.resumeDir,g,j,'chunks');
     let decoded=0,compressed=0;
     for(const op of j.downloads.values()){
       decoded=Math.max(decoded,op.len);
@@ -467,7 +500,7 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       if (error) return;
       step(0,j.d,op.file);
       let received=0;
-      if (!cached(g,j,op,stamps)) {
+      if (!cacheHit(g,j,op,stamps)) {
         let retried=false;
         const request=()=>fetch(j.d,op.sha,op.len,()=>{retried=true;},op.compressed);
         const local=g.partial && await stagedBlock(g,op);
@@ -516,9 +549,15 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       }
       pump();
     });
+    stamps.index?.flush();
     if (error) throw error;
-    // Do not start a destructive write until every required chunk is on disk.
-    let inspected=0;
+    delete stamps.index;
+    receipts.push({j,stamps});
+  }
+  // Later DLC downloads can take hours. Check every depot at handoff,
+  // using the recorded file identity to avoid reading intact chunks again.
+  let inspected=0;
+  for (const {j,stamps} of receipts) {
     for (const op of j.downloads.values()) {
       if (++inspected % 64 === 0) {
         await new Promise(resolve=>setImmediate(resolve));
@@ -897,7 +936,7 @@ function cleanup(g, jobs) {
   check(!failed,'安装已完成，部分临时缓存保留在游戏库。','ARK-5001');
 }
 module.exports = {
-  repairSources:require("./repair").repairSources, transferCapacity, storeChunk, sameChunk, cacheFile, verifyStored, cacheReady, space, identityOf, finishCleanup, validatePlan, checkRecovery,
+  repairSources:require("./repair").repairSources, transferCapacity, storeChunk, sameChunk, cacheFile, verifyStored, cacheReady, cacheHit, space, identityOf, finishCleanup, validatePlan, checkRecovery,
   preserveMarkers,
   digest,
   cached,

@@ -568,6 +568,7 @@ function showBackup(review) {
     if (!sim && actual.mode!=='legacy') {
       const {install,totals,recovery}=actual;
       if(actual.reconcile)note(tr('将自动补齐缺失文件，数量')+' '+actual.reconcile.missing);
+      if(actual.repair?.skipped)note(tr('已复用校验记录')+' · '+bytes(actual.repair.skipped));
       if(actual.repair?.files){
         note(tr('将原地修复，可能覆盖本地修改。文件数')+' '+actual.repair.files+' · '+tr('可复用')+' '+bytes(actual.repair.reused));
         note(actual.repair.names.join(' · '));
@@ -977,8 +978,10 @@ function paint(s) {
     bind('main', ['patch', 'verify', 'commit'].includes(p) ? '请保持程序运行' : '正在检查…', null);
     bind('alt', ['old', 'metadata'].includes(p) ? '取消' : '', () => send('cancel'));
   } else {
-    bind('main', '重新检测', () => send('scan'));
     const code=s.diagnostic?.code;
+    if(p==='error' && s.mode==='client' && code==='ARK-3304')
+      bind('main','重新检测并续传',()=>send('retry-client'));
+    else bind('main', '重新检测', () => send('scan'));
     if(code==='ARK-4001' || code==='ARK-1002' && s.prep?.missingExe ||
       code==='ARK-1109' && ((g?.flags&48)===48 || (g?.flags&128)))
       bind('alt','如何检查安装',()=>repairHelp(s));
@@ -1020,7 +1023,7 @@ function paint(s) {
   text(
     'hint',
     p === 'download' && s.mode==='client' ? tr('Steam 客户端下载')+' · '+tr('等待返回的数据块')+' '+(s.downloadWindow||0)+' · '+
-      (!s.paused && s.deliveryLag>=20 ? tr('暂未收到有效数据。请检查 Steam 下载地区和限速设置，持续缓慢可取消后切换独立下载。') : tr('已验证的数据块可续用')) : p === 'download' && s.downloadWindow
+      (s.retrying && !s.paused && s.deliveryLag<20 ? tr('正在自动补取缺块') : !s.paused && s.deliveryLag>=20 ? tr('暂未收到有效数据。请检查 Steam 下载地区和限速设置，持续缓慢可取消后切换独立下载。') : tr('已验证的数据块可续用')) : p === 'download' && s.downloadWindow
       ? tr('下载并发上限') + ' ' + s.downloadWindow + ' · ' +
         (s.network?.parallel ? tr('手动设置')+' '+s.network.parallel : tr('根据网络和可用内存自动调整')) +
         (!s.paused && s.speed>0 && t?.download>d.download ?

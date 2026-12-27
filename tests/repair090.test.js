@@ -102,3 +102,110 @@ test('a damaged archive reuses old and target ranges across stream boundaries',a
  await apply(g,j,target);
  assert.deepEqual(fs.readFileSync(game),Buffer.concat(target));
 });
+
+test('091 restart reuses position-aware repair evidence; changes, corruption and new plans invalidate it',async t=>{
+ const {g,game,make}=sample(t,'XABC'),resumeDir=path.join(g.root,'profile');
+ async function inspect(next='AABD'){
+   const job=make('AABC',next);
+   const result=await E.repairSources(g,[job],noop,noop,{audit:true,resumeDir});
+   return {job,result};
+ }
+ const first=await inspect(),again=await inspect();
+ assert.equal(again.result.skipped,4);
+ assert.deepEqual(again.job.plan.files[0].ops,first.job.plan.files[0].ops);
+ assert.deepEqual(again.job.counts,first.job.counts);
+ assert(E.sameChunk(again.job.plan.files[0].checked,first.job.plan.files[0].checked));
+ assert.deepEqual(again.job.plan.files[0].ops.map(o=>o.type),['move','keep','keep','download']);
+ assert(!(await inspect('AABE')).result.skipped);
+ fs.writeFileSync(game,'AXBC');
+ assert(!(await inspect('AABE')).result.skipped);
+ const dir=path.join(resumeDir,'resume-v1');
+ fs.writeFileSync(path.join(dir,fs.readdirSync(dir).find(f=>f.endsWith('.json'))),'bad');
+ assert(!(await inspect('AABE')).result.skipped);
+ const {job,result}=await inspect('AABE');assert.equal(result.skipped,4);
+ await apply(g,job,'AABE');
+ assert.equal(fs.readFileSync(game,'utf8'),'AABE');
+});
+test('091 independent restart skips unchanged cache reads but replaces same-length damaged chunks',async t=>{
+ const {g,make}=sample(t,'ABCD'),resumeDir=path.join(g.root,'profile');
+ const run=async()=>{
+   const j=make('ABCD','WXYZ'),sent=[];
+   await E.prefetch(g,[j],async(_,hash)=>{
+     const token=[...'WXYZ'].find(x=>L.sha(x)===hash);sent.push(token);return Buffer.from(token);
+   },noop,noop,noop,{resumeDir});
+   return {j,sent};
+ };
+ const {j}=await run(),read=fs.readFileSync;
+ let checked=0;
+ t.mock.method(fs,'readFileSync',(f,...args)=>{if(String(f).endsWith('.chunk'))checked++;return read(f,...args)});
+ assert.equal((await run()).sent.length,0);assert.equal(checked,0);
+ const op=[...j.downloads.values()][0];
+ fs.writeFileSync(E.cacheFile(g,j,op),'!');
+ assert.deepEqual((await run()).sent,['W']);
+ assert.equal(E.cached(g,j,op).toString(),'W');
+});
+test('091 digest reads exact bytes across buffer boundaries and releases handles on cancellation',async t=>{
+ const {game}=sample(t,Buffer.alloc(9*1024**2+31,99));
+ let seen=0;assert.equal(await E.digest(game,n=>{seen+=n}),L.sha(fs.readFileSync(game)));
+ assert.equal(seen,fs.statSync(game).size);
+ await assert.rejects(E.digest(game,async()=>{throw Error('cancel')}),/cancel/);
+ fs.renameSync(game,game+'.moved');
+});
+
+test('fault: abrupt process exit with three chunks committed, then one corrupted and one removed',async t=>{
+ const {g,game,make}=sample(t,'ABCD'),resumeDir=path.join(g.root,'profile');
+ async function child(){
+   const path=require('node:path'),E=require('./src/engine'),L=require('./src/local');
+   const root=process.env.ARK_TEST_DIR,g={root,work:path.join(root,'work'),durable:true};
+   const resumeDir=path.join(root,'profile'),noop=()=>{};
+   const manifest=value=>({files:[{filename:'data.ucas',size:value.length,sha_content:L.sha(value),
+     chunks:[...value].map((c,offset)=>({sha:L.sha(c),offset,cb_original:1,cb_compressed:1}))}]});
+   const j=E.makeJob({id:2399831,old:'1',target:'2'},manifest('ABCD'),manifest('WXYZ'));
+   await E.repairSources(g,[j],noop,noop,{audit:true,resumeDir});
+   let clock=Date.now(),completed=0;
+   Date.now=()=>clock+=31000;
+   await E.prefetch(g,[j],async(_,sha)=>sha===L.sha('Z')?new Promise(()=>{}):
+     Buffer.from([...'WXY'].find(x=>L.sha(x)===sha)),
+     n=>{if(n && ++completed===3)process.exit(23)},noop,noop,{parallel:1,resumeDir});
+ }
+ const p=require('node:child_process').spawnSync(process.execPath,['-e','('+child.toString()+')().catch(e=>{console.error(e);process.exitCode=1})'],
+   {cwd:path.resolve(__dirname,'..'),env:{...process.env,ARK_TEST_DIR:g.root},encoding:'utf8',windowsHide:true,timeout:15000});
+ assert.equal(p.status,23,p.stderr || String(p.error));
+ assert.equal(fs.readFileSync(game,'utf8'),'ABCD');
+ const j=make('ABCD','WXYZ'),sent=[];
+ const file=c=>E.cacheFile(g,j,j.downloads.get(L.sha(c)));
+ assert(!fs.existsSync(file('Z')));
+ fs.writeFileSync(file('X'),'!');
+ fs.unlinkSync(file('Y'));
+ const r=await E.repairSources(g,[j],noop,noop,{audit:true,resumeDir});
+ assert.equal(r.skipped,4);
+ await E.prefetch(g,[j],async(_,sha)=>{
+   const x=[...'WXYZ'].find(c=>L.sha(c)===sha);sent.push(x);return Buffer.from(x);
+ },noop,noop,noop,{resumeDir});
+ assert.deepEqual(sent.sort(),['X','Y','Z']);
+ await apply(g,j,'WXYZ');
+ assert.equal(fs.readFileSync(game,'utf8'),'WXYZ');
+});
+test('fault: unusable profile path degrades to normal verification',async t=>{
+ const {g,game,make}=sample(t,'ABCD'),resumeDir=path.join(g.root,'profile');
+ fs.writeFileSync(resumeDir,'blocked');
+ for(let i=0;i<2;i++){
+   const j=make('ABCD','WXYZ');
+   const r=await E.repairSources(g,[j],noop,noop,{audit:true,resumeDir});
+   assert(!r.skipped);
+   await E.prefetch(g,[j],async(_,sha)=>{
+     assert.equal(i,0);return Buffer.from([...'WXYZ'].find(c=>L.sha(c)===sha));
+   },noop,noop,noop,{resumeDir});
+ }
+ assert.equal(fs.readFileSync(resumeDir,'utf8'),'blocked');
+ assert.equal(fs.readFileSync(game,'utf8'),'ABCD');
+});
+test('fault: independent download rechecks earlier depots before handing off to writer',async t=>{
+ const {g,make}=sample(t,'ABCD'),a=make('ABCD','ABCE'),b=make('ABCD','ABCF');
+ b.d={...b.d,id:2849450};
+ const first=E.cacheFile(g,a,a.downloads.get(L.sha('E')));
+ await assert.rejects(E.prefetch(g,[a,b],async d=>{
+   if(d.id===2849450)fs.writeFileSync(first,'!');
+   return Buffer.from(d.id===2849450?'F':'E');
+ },noop,noop),/下载缓存损坏/);
+});
