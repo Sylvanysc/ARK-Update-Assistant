@@ -393,6 +393,9 @@ test('paused offline update reuses verified staged blocks only and leaves Steam 
   await run('scan');assert.equal(s.phase,'online',s.message);
   await run('start');assert.equal(s.phase,'review',s.message);
   assert.equal(s.reconcile.missing,1);assert.equal(s.repair.files,1);
+  assert.equal(s.repair.staged,3);
+  assert.equal(s.totals.download,3);
+  assert.equal(s.totals.cache,3);
   await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
   assert.equal(read(base),'BBB');assert.equal(read(dlc),'DDD');
   assert.deepEqual(requested,[dlc]);assert.equal(fs.readFileSync(path.join(stage,base+'.bin'),'utf8'),'BBB');

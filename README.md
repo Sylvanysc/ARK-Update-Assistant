@@ -2,27 +2,29 @@
 
 **简体中文** · [English](README.en.md)　|　Steam 版《方舟：生存飞升》 · Windows x64
 
-**[下载 v0.9.1 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.1/ARK-Update-Assistant-v0.9.1-win-x64.zip)**　·　[更新说明与 SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.9.1)
+**[下载 v0.9.2 免安装包](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.2/ARK-Update-Assistant-v0.9.2-win-x64.zip)**　·　[更新说明与 SHA-256 校验值](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.9.2)
+
+> [!IMPORTANT]
+> **v0.9.0、v0.9.1 用户请先升级到 v0.9.2，再开始新的更新。** 旧版在补建缺失文件、新增文件或文件改名后内容又有变化时，可能漏用本地已有的数据块，导致重复下载或高估空间需求。若已开始写入或提交，请等任务结束，切勿强制退出。
 
 Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源文件即使只改了一部分，更新时也可能需要额外空间来重建文件。助手会复用本地已有的数据块，下载缺少的部分，按顺序写回原文件。
 
-**从旧版升级**　先等当前更新完成，再退出旧版。将新版 ZIP 完整解压到新文件夹，运行 `ARK-Update-Assistant.exe`。v0.9.0 用户可点「累计下载次数」右侧的「检查更新」。v0.8.2 及更早版本需手动下载。
+**从旧版升级**　先等当前更新完成，再退出旧版。将新版 ZIP 完整解压到新文件夹，运行 `ARK-Update-Assistant.exe`。v0.9.0 和 v0.9.1 用户可点「累计下载次数」右侧的「检查更新」。v0.8.2 及更早版本需手动下载。
 
 ![v0.9.0 焦土主题独立窗口，使用模拟安装展示更新计划](docs/desktop-full.png)
 
 > [!WARNING]
-> **先备份存档。** 原地写入没有完整的游戏回滚副本。断电或强制退出可能需要用 Steam 修复或重新下载。v0.9.1 通过了模拟补丁与中断恢复测试，尚未用完整的线上补丁验证从下载到写入的全过程。
+> **先备份存档。** 原地写入没有完整的游戏回滚副本。断电或强制退出可能需要用 Steam 修复或重新下载。v0.9.2 通过了模拟补丁与中断恢复测试，尚未用完整的线上补丁验证从下载到写入的全过程。
 
-## v0.9.1 更新内容
+## v0.9.2 更新内容
 
-- **自动补取缺块**　Steam 偶尔漏传数据块时，助手会继续下载其他内容，再补取缺块。暂停时间不计入下载超时。
-- **中断后少做重复校验**　同一补丁再次预检时，助手会复用未变化的原文件和缓存的校验记录。文件被替换、清单变化、记录不可用或已开始写入时，仍会检查必要内容。
-- **加快大文件读取**　读取下一段数据时同步校验上一段。修复受损文件时，如果新旧数据块边界一致，同一段只计算一次块摘要。
-- **写入前检查缓存**　下载完所有 DLC 后，助手会再检查本体和 DLC 缓存。Steam 客户端模式可自动补取少量损坏的缓存块，反复损坏时会在写入前停止。
+- **减少重复下载**　新增、补建和改名后又修改的文件可以复用同一内容库其他文件里的数据块。受损文件也会按新旧清单的分块位置检查错位数据。
+- **接管暂停的 Steam 更新**　目标匹配后，先检查 Steam 暂存再估算空间。能直接读取的正确数据块无需另存下载缓存。确认页会显示复用量，重建文件本身仍需空间。
+- **减少重复读写**　重试时复用未变化的暂存校验记录。写入中断后，已经完整组装的新增文件经核验后可跳过。新增文件改为批量写入，独立下载会根据上一内容库的传输情况和可用内存调整初始并发。
 
 **助手下载时遇到 ARK-3304？** 保持 Steam 登录，暂停 Steam 下载页中的 ARK 更新，保留缓存。点击助手里的「重新检测并续传」，核对备份选择后继续。如果多次失败，可切换「备用 · 独立下载」，按提示完全退出 Steam。
 
-[查看 v0.9.1 测试记录](docs/TEST-v0.9.1.md) · [查看 v0.9.0 的独立窗口、存档恢复和主题功能](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.9.0)
+[查看 v0.9.2 测试记录](docs/TEST-v0.9.2.md)
 
 ![迷你模式显示模拟下载进度，图中速率仅供演示](docs/desktop-mini.png)
 
@@ -82,7 +84,7 @@ Steam 显示只需下载几 GB，游戏盘却要腾出上百 GB？大型资源�
 本版采用临时自签名，Windows 可能提示未知发布者。请勿导入测试证书或关闭系统防护。在下载目录打开 PowerShell，运行以下命令，与发布页的 `SHA256SUMS.txt` 比对。若不一致，请勿运行。
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.9.1-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.9.2-win-x64.zip -Algorithm SHA256
 ```
 
 退出游戏后，也可以在主页单独使用 **存档管理 → 立即备份**，无需登录。每次创建新的 `ARK-Saves-时间戳-编号` 文件夹，复制 `ShooterGame\Saved` 下的地图、角色、部落、跨图数据、模组存档和配置，跳过顶层缓存、临时文件、日志和崩溃报告。助手逐文件比对 SHA-256 并写入 `backup.json`。校验只能确认副本与源文件一致，不能保证原存档能在游戏里载入。
@@ -165,7 +167,7 @@ Get-FileHash .\ARK-Update-Assistant-v0.9.1-win-x64.zip -Algorithm SHA256
 
 ## 技术资料
 
-[文件写入保护与清单校验（v0.7.0 引入）](docs/HARDENING.md) · [文件变更与中断恢复](docs/STRUCTURAL.md) · [v0.9.1 更新说明](docs/RELEASE.md)
+[文件写入保护与清单校验（v0.7.0 引入）](docs/HARDENING.md) · [文件变更与中断恢复](docs/STRUCTURAL.md) · [v0.9.2 更新说明](docs/RELEASE.md)
 
 <details>
 <summary>空间计算、文件处理和本机数据位置</summary>
@@ -189,7 +191,7 @@ npm test
 npm start
 ```
 
-退出助手后，以下命令依次审计依赖、测试界面、构建单文件程序、在临时目录验证程序并打包。输出在 `dist/v0.9.1` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
+退出助手后，以下命令依次审计依赖、测试界面、构建单文件程序、在临时目录验证程序并打包。输出在 `dist/v0.9.2` 目录。打包时会从 Node.js 上游下载对应版本的许可文本。以下命令会为每次构建生成临时自签证书，签名后删除本次私钥。只需未签名构建时省略 `--local-test-sign`。
 
 ```powershell
 npm run audit:deps
@@ -198,7 +200,7 @@ node tools/panel.js --test
 node tools/panel-test.js
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.9.1
+node tools/provenance.js dist/v0.9.2
 ```
 
 </details>

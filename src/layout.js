@@ -149,7 +149,7 @@ async function prepare(g,jobs,identity,recover,digest,oldStep,gate,inspectOnly=f
     else if (current === e.to) await validate(current,e,digest);
   }
   if (!recover) atomic(log,JSON.stringify(record));
-  return {entries,dir,log,record};
+  return {entries,dir,log,record,recover};
 }
 async function allocated(g,jobs,identity) {
   const tx = await prepare(g,jobs,identity,true,null,null,async()=>{},true);
@@ -161,6 +161,35 @@ async function allocated(g,jobs,identity) {
   }
   return bytes;
 }
+// A crash after staging can leave the original copy source overwritten
+// or already renamed. Reuse a complete addition only after matching both
+// its recorded file identity and target digest. Never trust a partial slot.
+async function resumeAdditions(g,plan,gate){
+  if(!plan.jobs.some(j=>j.layout?.some(r=>r.kind==='added')))return 0;
+  const E=require('./engine');
+  const tx=await prepare(g,plan.jobs,E.identityOf(plan),true,null,null,gate,true);
+  let completed=0;
+  for(const e of tx.entries){
+    if(e.from)continue;
+    const p=locate(e);
+    e.r.complete=plain(p).size===e.r.size && await E.digest(p,gate)===e.r.hash;
+    if(e.r.complete)completed+=e.r.size;
+    else check(p===e.slot,conflict);
+  }
+  for(const j of plan.jobs){
+    const need=new Set();
+    for(const f of j.plan.files)for(const o of f.ops)if(o.type==='download')need.add(o.sha);
+    for(const r of j.layout||[])if(r.kind==='added' && !r.complete)
+      for(const o of r.ops)need.add(o.sha);
+    for(const [hash,op] of j.downloads)if(!need.has(hash)){
+      j.downloads.delete(hash);
+      j.counts.download-=op.compressed;
+      j.counts.cache-=op.len;
+    }
+    for(const hash of j.refs?.keys()||[])if(!need.has(hash))j.refs.delete(hash);
+  }
+  return completed;
+}
 async function stage(tx,g,cached,digest,step) {
   if (!tx) return;
   const pending = tx.entries.filter(e=>!e.from && locate(e) === e.slot);
@@ -169,14 +198,28 @@ async function stage(tx,g,cached,digest,step) {
   try {
     for (const e of pending) {
       check(locate(e) === e.slot,conflict);
+      if(tx.recover && e.r.complete){
+        await validate(e.slot,e,digest);
+        step(e.r.size,e.j.d,e.r.to);
+        continue;
+      }
       await writer.truncate(e.slot,e.r.size);
       let bytes = 0;
-      for (const op of e.r.ops) {
-        const buf = cached(g,e.j,op);
-        check(buf, '下载缓存损坏');
-        await writer.write(e.slot,op.offset,buf);
-        step(op.len,e.j.d,e.r.to);
-        bytes += op.len;
+      // The manifest already guarantees contiguous ranges. Keep each
+      // hash check, but amortize worker round trips on small adjacent blocks.
+      for (let i=0;i<e.r.ops.length;) {
+        const offset=e.r.ops[i].offset,blocks=[];
+        let length=0;
+        do {
+          const op=e.r.ops[i++];
+          const buf=cached(g,e.j,op);
+          check(buf && buf.length===op.len && op.offset===offset+length,'下载缓存损坏');
+          blocks.push(buf);
+          length+=buf.length;
+        } while(i<e.r.ops.length && blocks.length<16 && length+e.r.ops[i].len<=4*1024**2);
+        await writer.write(e.slot,offset,blocks);
+        step(length,e.j.d,e.r.to);
+        bytes += length;
         if (bytes >= 64 * 1024**2) { await writer.sync(); bytes=0; }
       }
       await writer.sync();
@@ -251,4 +294,4 @@ async function cleanup(tx,digest) {
   plain(tx.log);
   fs.unlinkSync(tx.log);
 }
-module.exports={allocated,classify,ownership,preflight,manifestChecks,prepare,stage,install,cleanup};
+module.exports={resumeAdditions,allocated,classify,ownership,preflight,manifestChecks,prepare,stage,install,cleanup};

@@ -1,4 +1,11 @@
-ARK Update Assistant · Windows x64 · v0.9.1
+ARK Update Assistant · Windows x64 · v0.9.2
+
+Changes in v0.9.2
+
+New, missing and renamed-and-edited files can reuse matching chunks from other files in the same depot. Damaged archives are checked for misplaced chunks at known manifest boundaries.
+For a matching paused Steam update, the assistant checks staged data before estimating disk space. Review shows reusable bytes. These blocks need no extra download cache, though rebuilding a file still takes space.
+Retrying the same patch reuses checks for unchanged staged chunks. Keep Steam staging and assistant cache files in place. Rescan if staging changes. Unmatched blocks still need downloading.
+Writes for new files are batched. Independent downloads adapt the next depot's initial concurrency to the previous transfer and currently available memory.
 
 Resuming a download
 

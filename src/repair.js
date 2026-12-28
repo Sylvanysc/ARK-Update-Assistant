@@ -21,9 +21,9 @@ function encode(proof,old,next){
     if(good.has(c))bits[i>>3]|=1<<(i&7);
     i++;
   }
-  return [proof.actual,bits.toString('base64')];
+  return [proof.actual,bits.toString('base64'),proof.displaced];
 }
-function decode([actual,mask],old,next,size){
+function decode([actual,mask,displaced],old,next,size){
   const sources=[],keep=new Set(),bits=Buffer.from(mask,'base64');
   let i=0;
   for(const spec of [old,next])for(const c of spec.chunks){
@@ -33,9 +33,16 @@ function decode([actual,mask],old,next,size){
     }
     i++;
   }
+  // A displaced match stores only a manifest boundary index and digest.
+  // Never accept file names, byte offsets or lengths from a checkpoint.
+  for(const [track,index,sha] of displaced||[]){
+    const c=(track?next:old).chunks[index];
+    if(c && c.offset+c.cb_original<=size)sources.push({...c,sha});
+  }
   return {actual,sources,keep,size};
 }
-async function scan(file,old,next,size,gate,progress){
+async function scan(file,old,next,size,gate,progress,wanted){
+  const displaced=[];
   const sources=[],keep=new Set(),stream=crypto.createHash('sha1');
   // Stream the actual bytes once, including the tail of a truncated block.
   // Simultaneously match both layouts, even if the target boundaries changed.
@@ -67,6 +74,11 @@ async function scan(file,old,next,size,gate,progress){
           sources.push(next.chunks[t.index]);
           keep.add(c.offset);
         }
+        if(digest!==c.sha && !(aligned && digest===next.chunks[t.index].sha) &&
+           wanted(digest,c.cb_original)){
+          sources.push({...c,sha:digest});
+          displaced.push([t===tracks[1]?1:0,t.index,digest]);
+        }
         t.index++;
       }
     }
@@ -74,14 +86,24 @@ async function scan(file,old,next,size,gate,progress){
     await progress(buf.length);await gate();
   }
   L.check(start===size,changed,'ARK-3303');
-  return {sources,keep,size,actual:stream.digest('hex')};
+  return {sources,keep,size,displaced,actual:stream.digest('hex')};
 }
-async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeDir}={}){
+async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeDir,onProbe}={}){
   const E=require('./engine'),saved=recover?recorded(g):null;
   const result={files:0,ready:0,reused:0,names:[]};
   for(const j of jobs){
     if(!j.manifests || (recover&&!saved?.has(j.d.id)))continue;
     const {oldM,newM}=j.manifests;
+    // Lazy, depot-scoped index. Do not allocate it for intact files.
+    let targets;
+    function wanted(hash,len){
+      if(!targets){
+        targets=new Map();
+        for(const f of newM.files)if(!(f.flags&64))
+          for(const c of f.chunks)targets.set(c.sha,c.cb_original);
+      }
+      return targets.get(hash)===len;
+    }
     const index=!recover && resumeDir ? require('./resume').open(resumeDir,g,j,'sources') : null;
     const old=new Map(oldM.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,P.fileForPatch(f)]));
     const repairs=new Map(),stamps=new Map(),selected=saved?.get(j.d.id);
@@ -109,7 +131,7 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
             '文件可能为用户配置，已保留原文件。','ARK-4001');
           const proof=hit?decode(hit,prev,next,size):digest && size===next.size && digest===next.sha_content
             ? {size,actual:digest,sources:next.chunks,keep:new Set(next.chunks.map(c=>c.offset))}
-            : await scan(file,prev,next,size,gate,digest?()=>{}:progress);
+            : await scan(file,prev,next,size,gate,digest?()=>{}:progress,wanted);
           repairs.set(name,proof);
           if(size===next.size && proof.actual===next.sha_content)result.ready++;
           else {
@@ -125,7 +147,7 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
     if(repairs.size || selected || j.rebuilt){
       const next=E.makeJob(j.d,oldM,newM,repairs);
       // Keep the original manifest fingerprints and restored file selection.
-      for(const key of ['plan','counts','downloads','peak','ramLimit','ramPeak','spill'])
+      for(const key of ['plan','counts','downloads','refs','peak','ramLimit','ramPeak','spill'])
         if(key in next)j[key]=next[key];
       j.rebuilt=selected?[...selected]:[...repairs.keys()];
       for(const f of j.plan.files)if(repairs.has(f.filename))
@@ -133,6 +155,10 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
     }
     for(const f of j.plan.files)f.checked=stamps.get(f.filename);
   }
+  const reuse=await require('./reuse').inspect(g,jobs,gate,onProbe,resumeDir);
+  if(reuse.skipped)result.skipped=(result.skipped||0)+reuse.skipped;
+  if(reuse.staged)result.staged=reuse.staged;
+  if(reuse.local)result.local=reuse.local;
   return result;
 }
 module.exports={repairSources};

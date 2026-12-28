@@ -21,6 +21,22 @@ function temp(t) {
     assert(path.basename(dir).startsWith('ark-window-'));fs.rmSync(dir,{recursive:true,force:true});});
   return dir;
 }
+test('healthy independent transfers reuse a bounded window on the next depot',async t=>{
+  const work=temp(t),data=new Map(),windows=[];
+  t.mock.method(os,'freemem',()=>8*GiB);
+  for(let i=0;i<80;i++){
+    const b=Buffer.from('window-'+i);data.set(L.sha(b),b);
+  }
+  const downloads=new Map([...data].map(([sha,b])=>[sha,{sha,len:b.length,compressed:b.length}]));
+  const jobs=[d,{...d,id:2849450}].map(depot=>({d:depot,downloads}));
+  let first;
+  await E.prefetch({work},jobs,async(dep,hash)=>{
+    if(dep.id!==d.id)first??=windows.at(-1);
+    return data.get(hash);
+  },noop,noop,n=>windows.push(n),{now:()=>0,storeChunk:L.atomic});
+  assert.equal(windows[0],8);
+  assert.equal(first,16);
+});
 test('options survive restart, old preferences default to automatic, malformed input is rejected',t=>{
   const dir=temp(t), profile=()=>require('../src/profile').profile(dir);
   for(const parallel of [1,4,8,12,16,17,32,64,96]){

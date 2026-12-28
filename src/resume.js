@@ -14,7 +14,7 @@ function slotOf(g,j,kind){
 function clear(base,g,jobs){
   if(!base)return;
   const dir=path.join(base,'resume-v1');
-  for(const j of jobs)for(const kind of ['sources','chunks']){
+  for(const j of jobs)for(const kind of ['sources','chunks','staging']){
     const file=path.join(dir,slotOf(g,j,kind)+'.json');
     try{L.plain(dir,true);L.plain(file);fs.unlinkSync(file);}catch{}
   }
@@ -30,7 +30,7 @@ function open(base,g,j,kind){
     const key=fs.readFileSync(secret);
     const slot=slotOf(g,j,kind);
     const file=path.join(dir,slot+'.json');
-    const context=JSON.stringify([1,slot,g.work,g.build,g.target,j.d.old,j.d.target,j.sourceHash,j.targetHash]);
+    const context=JSON.stringify([kind==='sources'?2:1,slot,g.work,g.build,g.target,j.d.old,j.d.target,j.sourceHash,j.targetHash]);
     const mac=body=>crypto.createHmac('sha256',key).update(context).update(body).digest('hex');
     let entries=new Map();
     if(fs.existsSync(file) && L.plain(file).size<=maxBytes){

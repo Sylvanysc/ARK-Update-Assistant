@@ -8,6 +8,7 @@ const L = require('./local'),
 const { check } = L;
 const scratch = require('./stash');
 const layout = require('./layout');
+const reuse = require('./reuse');
 const desktop=require('./desktop'), recovery=require('./recovery');
 const online = require('./online');
 const { version, diagnostic } = require('./diagnostics');
@@ -219,6 +220,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     delete s.reconcile;
     delete s.repair;
     delete s.reusedStage;
+    delete s.reuseScan;
     delete s.failedFile;
     delete s.localSource;
     s.prep = {libraries:0,skipped:0};
@@ -321,6 +323,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     plan = E.localPlan(g,s.prep, markers => {
       s.manifestCheck=require('./manifest-check').compareLocal(g,markers,baseInfo);
     });
+    if(plan.jobs.some(j=>j.refs?.size)){
+      const reserve=plan.totals.reserve-E.summarize(plan.jobs).reserve;
+      s.repair=await reuse.inspect(g,plan.jobs,async()=>{});
+      plan.totals=E.summarize(plan.jobs);
+      plan.totals.reserve+=reserve;
+    }
     if (await showPlan()) phase(
       'ready',
       s.recovery
@@ -354,7 +362,12 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           if(s.trace.length>80)s.trace.shift();
         }
       }
-    },{audit,recover,resumeDir:profile.resumeDir});
+    },{audit,recover,resumeDir:profile.resumeDir,onProbe:info=>{
+      if(!recover)s.reuseScan=info;
+    }});
+    delete s.reuseScan;
+    if(recover)await layout.resumeAdditions(g,plan,ctx?gate:async()=>{});
+    if(s.repair.staged)s.reusedStage=s.repair.staged;
     if(s.repair.skipped)log('已复用未变化文件的校验记录。');
     if(!recover)s.done.old=0;
     E.validatePlan(g,plan.jobs,plan.witnesses);
@@ -533,7 +546,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           plan=found.plan;
           reportMissing();
           const resuming=fs.existsSync(path.join(g.work,'started.json'));
-          if(resuming || g.emptyTransfer || g.partial || !(g.flags&16))
+          if(resuming || g.emptyTransfer || g.partial || !(g.flags&16) || plan.jobs.some(j=>j.refs?.size))
             await inspectSources(resuming);
           s.localSource=plan.jobs.some(job=>job.localSource);
           if(s.localSource)log('旧版清单取自 Steam 本机缓存，目标清单已在线核对。');
@@ -564,6 +577,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       await gate();
       if(viaSteam)desktop.snapshot(g,plan);else E.checkIdle(g);
+      reuse.validate(g,jobs);
       const free = fs.statfsSync(g.root);
       const before = free.bavail * free.bsize;
       check(before >= (await E.space(g,plan,s.recovery)).needed,
@@ -619,7 +633,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         else {
           let staged=0;
           await E.prefetch(g,jobs,fetch,progress,gate,windowChanged,{...config,resumeDir:profile.resumeDir,onStage:n=>{staged+=n;}});
-          if(staged)s.reusedStage=staged;
+          if(staged)s.reusedStage=(s.reusedStage||0)+staged;
         }
       } finally {
         delete ctx.resetRate;
@@ -641,6 +655,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       E.checkIdle(g);
       transaction();
+      reuse.validate(g,jobs);
       if(s.recovery)await recovery.rebuild(g,jobs,gate);
       E.validateSource(g, jobs, s.recovery);
       guard = await E.guardFiles(g, jobs);
@@ -674,6 +689,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       guard.check();
       phase('patch', '正在原地写入，请勿退出、关机或启动 Steam。');
       const progress = counter('patch');
+      for(const j of jobs)if(j.refs?.size)j.reader={};
       await layout.stage(tx,g,E.cached,E.digest,progress);
       // Structural additions are already staged. A job grows its own files
       // before stashing, so only later in-place growth still needs reserving.
@@ -684,6 +700,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         remaining-=growth[i];
         await E.writeJob(g, job, fetch, progress, s.recovery, guard, scratchFile, remaining);
       }
+      for(const j of jobs)reuse.close(j);
       scratchFile?.close();
       phase('verify', '正在逐文件核对新版本哈希，请保持程序运行。');
       const verifyStep = counter('verify');
@@ -725,11 +742,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         try { profile.saveUpdateSpace(g.target, s.updateSpace); } catch { /* Session-only result. */ }
       }
     } finally {
+      delete s.reuseScan;
       s.paused = false;
       s.qr = null;
       s.authorized = false;
       try {
-        try { scratchFile?.close(); } finally { net.logout(ctx); ctx.network?.close(); }
+        try {
+          for(const j of plan?.jobs||[])reuse.close(j);
+          scratchFile?.close();
+        } finally { net.logout(ctx); ctx.network?.close(); }
         s.saved = profile.saved();
       } finally {
         ctx = null;

@@ -568,6 +568,8 @@ function showBackup(review) {
     if (!sim && actual.mode!=='legacy') {
       const {install,totals,recovery}=actual;
       if(actual.reconcile)note(tr('将自动补齐缺失文件，数量')+' '+actual.reconcile.missing);
+      if(actual.repair?.staged)note(tr('复用 Steam 暂存')+' · '+bytes(actual.repair.staged));
+      if(actual.repair?.local)note(tr('跨文件复用')+' · '+bytes(actual.repair.local));
       if(actual.repair?.skipped)note(tr('已复用校验记录')+' · '+bytes(actual.repair.skipped));
       if(actual.repair?.files){
         note(tr('将原地修复，可能覆盖本地修改。文件数')+' '+actual.repair.files+' · '+tr('可复用')+' '+bytes(actual.repair.reused));
@@ -1028,6 +1030,8 @@ function paint(s) {
         (s.network?.parallel ? tr('手动设置')+' '+s.network.parallel : tr('根据网络和可用内存自动调整')) +
         (!s.paused && s.speed>0 && t?.download>d.download ?
           ' · '+tr('预计下载剩余')+' '+Math.ceil((t.download-d.download)/s.speed/60)+' '+tr('分钟') : '')
+      : p === 'old' && s.reuseScan
+      ? tr('已检查可复用数据')+' '+bytes(s.reuseScan.checked)+' · '+tr('可复用')+' '+bytes(s.reuseScan.local+s.reuseScan.staged)
       : p === 'old'
       ? tr('旧文件检查') + ' ' + Math.min(100,Math.floor((100 * (d.old || 0)) / (t.old || 1))) + '%'
       : p === 'current'
@@ -1047,6 +1051,8 @@ function paint(s) {
     'spaceHint',
     t
       ? tr('预留余量') + ' ' + bytes(t.margin ?? 2*GiB) + ' · ' + tr('已缓存') + ' ' + bytes(t.cached || 0) +
+        (s.repair?.staged ? ' · '+tr('复用 Steam 暂存')+' '+bytes(s.repair.staged) : '') +
+        (s.repair?.local ? ' · '+tr('跨文件复用')+' '+bytes(s.repair.local) : '') +
         (t.allocated ? ' · '+tr('已抵扣写入空间')+' '+bytes(t.allocated) : '') + (language === 'en' ? '. ' : '。') + scratchSummary(t)
       : '检测到补丁清单后，自动估算临时空间。',
   );

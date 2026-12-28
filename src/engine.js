@@ -60,6 +60,7 @@ function makeJob(d, oldM, newM, repairs) {
     );
     for (const op of f.ops) if (op.type === 'download') downloads.set(op.sha, { ...op, file: f.filename });
   }
+  const refs = require('./reuse').plan(old,layout,downloads,repairs);
   const added = layout.filter(row => row.kind === 'added');
   const extra = add(added, row => row.size);
   const counts = {
@@ -74,7 +75,7 @@ function makeJob(d, oldM, newM, repairs) {
   };
   // Check the complete graph before any modification, including later depots.
   const estimate = scratch.estimate(plan);
-  return { d, manifests:{oldM,newM}, plan, layout, ownership: [...new Set([...old, ...next].map(f => f.filename.toLowerCase()))], ...estimate, sourceHash: fingerprint(oldM), targetHash: fingerprint(newM), downloads, counts, size: add(next, (f) => f.size) };
+  return { d, manifests:{oldM,newM}, plan, layout, ownership: [...new Set([...old, ...next].map(f => f.filename.toLowerCase()))], ...estimate, sourceHash: fingerprint(oldM), targetHash: fingerprint(newM), refs, downloads, counts, size: add(next, (f) => f.size) };
 }
 function diskMargin({patch,cache,grow}) {
   const MiB = 2 ** 20;
@@ -216,8 +217,17 @@ async function space(g,plan,recover,writing=false) {
   // Each live cycle block has a second durable copy. Completed writes hold
   // up to 64 MiB of retired copies, plus one maximum-sized block
   // and up to 4 MiB of prefetched cycle sources.
-  const journalBytes=g.durable ? jobs.reduce((max,j)=>Math.max(max,
-    Math.min(j.counts.patch||0,(j.peak||0)+84*1024**2)),0) : 0;
+  const journalBytes=g.durable ? jobs.reduce((max,j)=>{
+    let protectedBytes=j.counts.patch||0;
+    if(j.plan?.files && !j.peak){
+      // No cycle stash. Only self-overlapping moves call journal.protect.
+      protectedBytes=0;
+      for(const f of j.plan.files)for(const o of f.ops||[])
+        if(o.type==='move' && o.src.file.toLowerCase()===f.filename.toLowerCase() &&
+           Math.abs(o.src.offset-o.offset)<o.len)protectedBytes+=o.len;
+    }
+    return Math.max(max,Math.min(protectedBytes,(j.peak||0)+84*1024**2));
+  },0) : 0;
   const needed = journalBytes+(writing ? totals.grow + (totals.spill || 0) + (totals.margin ?? 2*GiB) - allocated : totals.reserve - cached - allocated);
   return {allocated,cached,needed,journalBytes};
 }
@@ -327,6 +337,8 @@ function cacheHit(g,j,op,stamps){
   return !!module.exports.cached(g,j,op,stamps);
 }
 function cached(g, j, op, stamps) {
+  const ref=!stamps && j.refs?.get(op.sha);
+  if(ref)return require('./reuse').read(g,j,op,ref);
   const p = cacheFile(g, j, op);
   if (!fs.existsSync(p)) return null;
   const st=plainExact(p);
@@ -451,6 +463,9 @@ async function stagedBlock(g,op){
 async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, options={}) {
   const manual=options.parallel || 0, now=options.now || (()=>performance.now());
   const receipts=[];
+  // Within one independent transfer, give the next depot a modest head
+  // start only after a clean run. Reapply its own memory limit immediately.
+  let initial=8;
   for (const j of jobs) {
     folder(path.join(g.work, String(j.d.id)));
     const iter = j.downloads.values(), stamps = new Map();
@@ -461,11 +476,13 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       compressed=Math.max(compressed,op.compressed||op.len);
     }
     const capacity=()=>transferCapacity(decoded,compressed);
-    let target=manual || 8, limit=Math.min(target,capacity()), error;
+    let clean=0;
+    let target=manual || initial, limit=Math.min(target,capacity()), error;
     let lastLimit=0, plateau=0;
     let start=now(), count=0, retries=0, bytes=0, previous=0, declines=0;
     function sample(size,retried) {
       const time=now(), elapsed=time-start;
+      clean=retried?0:clean+1;
       count++; bytes+=size;
       if (retried) retries++;
       if (!manual && (retries>=Math.max(2,Math.ceil(limit/2)) || count>=Math.max(4,2*limit) || (count>=2 && elapsed>=8000))) {
@@ -503,7 +520,7 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       if (!cacheHit(g,j,op,stamps)) {
         let retried=false;
         const request=()=>fetch(j.d,op.sha,op.len,()=>{retried=true;},op.compressed);
-        const local=g.partial && await stagedBlock(g,op);
+        const local=g.partial && !j.stageInspected && await stagedBlock(g,op);
         let buf=local || await request();
         if(buf?.length!==op.len || sha(buf)!==op.sha){
           await gate();
@@ -551,6 +568,8 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
     });
     stamps.index?.flush();
     if (error) throw error;
+    if(!manual && j.downloads.size)
+      initial=clean>=32 && !declines ? Math.max(8,Math.min(16,limit)) : 8;
     delete stamps.index;
     receipts.push({j,stamps});
   }

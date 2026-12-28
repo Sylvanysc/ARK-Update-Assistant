@@ -4,9 +4,10 @@ const L=require('./local');
 const conflict=()=>require('./desktop').problem(3308);
 const pathFor=(g,j,name)=>path.join(g.work,String(j.d.id),name);
 function addDownload(j,op,file,totals){
-  if(j.downloads.has(op.sha))return;
+  if(j.downloads.has(op.sha) || j.refs?.has(op.sha))return;
   j.downloads.set(op.sha,{...op,file});
   j.counts.download+=op.compressed;
+  j.counts.cache+=op.len;
   totals.download+=op.compressed;
   totals.cache+=op.len;
   totals.reserve+=op.len;

@@ -1,29 +1,28 @@
-## ARK 更新助手 v0.9.1 · Windows x64
+## ARK 更新助手 v0.9.2 · Windows x64
 
-**[下载免安装包 / Download ZIP](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.1/ARK-Update-Assistant-v0.9.1-win-x64.zip)** · [SHA-256](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.1/SHA256SUMS.txt) · [中文说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.1/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.1/README.en.md)
+**[下载免安装包 / Download ZIP](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.2/ARK-Update-Assistant-v0.9.2-win-x64.zip)** · [SHA-256](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.2/SHA256SUMS.txt) · [中文说明](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.2/README.md) · [English guide](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.2/README.en.md)
 
-- **自动补取缺块**　Steam 偶尔漏传数据块时，助手会继续下载其他内容，再补取缺块。暂停时间不计入下载超时。
-- **中断后少做重复校验**　同一补丁再次预检时，助手会复用未变化的原文件和缓存的校验记录。文件被替换、清单变化、记录不可用或已开始写入时，仍会检查必要内容。
-- **加快大文件读取**　读取下一段数据时同步校验上一段。修复受损文件时，如果新旧数据块边界一致，同一段只计算一次块摘要。
-- **写入前检查缓存**　下载完所有 DLC 后，助手会再检查本体和 DLC 缓存。Steam 客户端模式可自动补取少量损坏的缓存块，反复损坏时会在写入前停止。
+> [!IMPORTANT]
+> **v0.9.0、v0.9.1 用户请先升级到 v0.9.2，再开始新的更新。** 旧版在补建缺失文件、新增文件或文件改名后内容又有变化时，可能漏用本地已有的数据块，导致重复下载或高估空间需求。若已开始写入或提交，请等任务结束，切勿强制退出。
 
-**遇到 ARK-3304 时**，保持 Steam 登录，暂停 Steam 下载页中的 ARK 更新。保留缓存，在助手中点击「重新检测并续传」，核对备份选择后继续。若持续失败，可按提示切换独立下载。
+- **减少重复下载**　新增、补建和改名后又修改的文件可以复用同一内容库其他文件里的数据块。受损文件也会按新旧清单的分块位置检查错位数据。
+- **接管暂停的 Steam 更新**　目标匹配后，先检查 Steam 暂存再估算空间。能直接读取的正确数据块无需另存下载缓存。确认页会显示复用量，重建文件本身仍需空间。
+- **减少重复读写**　重试时复用未变化的暂存校验记录。写入中断后，已经完整组装的新增文件经核验后可跳过。新增文件改为批量写入，独立下载会根据上一内容库的传输情况和可用内存调整初始并发。
 
-**升级前**请等旧版当前任务结束，退出助手并备份存档。把 ZIP 完整解压到新文件夹，运行 `ARK-Update-Assistant.exe`。本版使用临时自签名，Windows 可能显示未知发布者。请核对 ZIP 的 SHA-256，无需安装证书。
+**升级方法**　退出空闲的旧版，备份存档，把 ZIP 完整解压到新文件夹，运行 `ARK-Update-Assistant.exe`。如果 Steam 更新中断，暂停 ARK 更新，等磁盘操作停止，保留 Steam 暂存和助手缓存。按提示退出 Steam 后重新检测。不要手动修改安装记录。
 
-## What’s new in v0.9.1
+**验证范围**　278 项自动化测试和 300 组随机调度测试通过。中断恢复使用模拟游戏库测试，尚未实测完整线上补丁。临时自签名可能触发 Windows 未知发布者提示。请核对 SHA-256，无需安装证书。
 
-- **Automatic retries** If Steam misses an occasional chunk, the assistant keeps downloading other content and retries the missing chunk later. Paused time no longer counts toward download timeouts.
-- **Fewer repeat checks** When you resume the same patch, the assistant reuses verification records for unchanged game files and cached chunks. It rechecks affected data if files or manifests change, records are unavailable, or patching has already started.
-- **Faster reads** The assistant reads the next buffer while hashing the previous one. When repairing a file with matching old and new chunk boundaries, it computes each chunk hash once.
-- **A final cache check** After all DLC downloads finish, the assistant checks the base game and DLC caches together. Steam client mode can fetch a small number of damaged chunks again. Repeated corruption stops the task before patching.
+## ARK Update Assistant v0.9.2
 
-**If you see ARK-3304**, stay signed in to Steam, pause ARK in Steam Downloads and keep the cache. Select **Rescan and resume** in the assistant and confirm your backup choice. If the problem persists, follow the prompts to switch to independent mode.
+**Please upgrade from v0.9.0 or v0.9.1 to v0.9.2 before starting another update.** Older versions can miss reusable chunks when rebuilding missing files, adding files or handling files that were both renamed and edited. This can increase downloads or overestimate disk space. If patching or committing is in progress, let it finish. Do not force quit.
 
-**Before upgrading**, finish any active task, exit the assistant and back up your saves. Extract the entire ZIP into a new folder and run `ARK-Update-Assistant.exe`. This build uses a temporary self-signed certificate. Windows may show an unknown publisher. Verify the ZIP against SHA256SUMS.txt. No certificate installation is required.
+- **Smaller downloads.** New, missing and renamed-and-edited files can reuse matching chunks from other files in the same depot. Damaged archives are checked for misplaced chunks at known manifest boundaries.
+- **Recovery after a paused Steam update.** When the target matches, the assistant checks Steam staging before estimating free space. It reads verified blocks directly, avoiding a second cache copy. Review shows reusable bytes. Rebuilding files still requires disk space.
+- **Fewer repeated reads and writes.** Retries reuse checks for unchanged staging files. Completed additions can be verified and skipped after an interrupted write. New files use batched writes. Independent mode adjusts starting concurrency using the previous depot’s transfer performance and available memory.
 
-[测试记录 / Test notes](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.1/docs/TEST-v0.9.1.md) · [版本对比 / Compare with v0.9.0](https://github.com/Sylvanysc/ARK-Update-Assistant/compare/v0.9.0...v0.9.1)
+**Upgrading.** Exit the idle assistant, back up your saves, extract the entire ZIP to a new folder and run `ARK-Update-Assistant.exe`. If Steam stopped mid-update, pause ARK in Steam, wait for disk activity to stop and keep both caches. Exit Steam when prompted and rescan. Leave the installation record intact.
 
-267 项自动化测试和 300 组随机调度测试通过。下载中断和恢复采用本地模拟，尚未实测完整线上游戏补丁。
+**Verification.** All 278 automated tests and 300 randomized scheduling cases passed. Recovery was tested with simulated installations. A full live game patch has yet to be tested end to end. Windows may show an unknown publisher for this temporary self-signed build. Verify the SHA-256 checksum. No certificate installation is required.
 
-All 267 automated tests and 300 randomized scheduling cases passed. Download interruptions and recovery were simulated locally. A full live game patch has yet to be tested.
+[测试记录 / Test notes](https://github.com/Sylvanysc/ARK-Update-Assistant/blob/v0.9.2/docs/TEST-v0.9.2.md) · [版本对比 / Compare with v0.9.1](https://github.com/Sylvanysc/ARK-Update-Assistant/compare/v0.9.1...v0.9.2)
