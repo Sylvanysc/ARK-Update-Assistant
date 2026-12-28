@@ -299,6 +299,17 @@ for(const flag of [54,566])test('reconcile '+flag+' with no staged data, install
   assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
   assert.equal(L.parse(fs.readFileSync(file,'utf8')).flags,4);
 });
+for(const flag of [54,566])test('mixed damage '+flag+' restores a missing DLC and repairs another DLC before commit',async t=>{
+  const {root,file,s,run,sent}=missingState(t,flag);
+  fs.unlinkSync(path.join(root,'dlc.bin'));
+  fs.writeFileSync(path.join(root,'unknown.bin'),'BAD');
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+  assert.equal(fs.readFileSync(path.join(root,'unknown.bin'),'utf8'),'CCC');
+  assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+  assert.equal(sent.filter(id=>id===9999999).length,1);
+  assert.equal(L.parse(fs.readFileSync(file,'utf8')).flags,4);
+});
 test('reconcile stops on nonzero staging or an active staging directory',async t=>{
   const {file,run,s,sent}=missingState(t,566,'1');
   await run('scan');assert.equal(s.diagnostic.code,'ARK-1109');
@@ -316,8 +327,9 @@ test('reconcile verifies unchanged DLC too and stops before writing on any misma
   assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
   assert.equal(fs.readFileSync(file,'utf8'),before);
 });
-test('interruption after restoring a file replays the same addition on the next scan',async t=>{
+for(const mixed of [false,true])test('interrupted restoration replays the same plan, mixed damage='+mixed,async t=>{
   const {root,file,s,run}=missingState(t,566);
+  if(mixed)fs.writeFileSync(path.join(root,'unknown.bin'),'BAD');
   fs.unlinkSync(path.join(root,'dlc.bin'));
   t.mock.method(E,'commit',E.commit);
   E.commit.mock.mockImplementationOnce(()=>{throw Error('injected interruption');});
@@ -326,6 +338,7 @@ test('interruption after restoring a file replays the same addition on the next 
   await run('scan');assert.equal(s.phase,'ready',s.message);assert(s.recovery);
   await run('start');await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
   assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');
+  assert.equal(fs.readFileSync(path.join(root,'unknown.bin'),'utf8'),'CCC');
 });
 test('exact complete files do not trigger 4001 or duplicate writes',async t=>{
   const {root,s,run}=fixture(t);
@@ -720,7 +733,7 @@ test('replacement after inspection cannot reuse preflight evidence',async t=>{
  assert.equal(fs.readFileSync(file,'utf8'),text);assert.equal(fs.readFileSync(p,'utf8'),'ZZZ');
 });
 
-test('unchanged but truncated file in a changed depot is repaired alongside a missing file',async t=>{
+for(const damage of ['A','BAD'])test('unchanged file in a changed depot is repaired alongside a missing file: '+damage,async t=>{
  const {s,run,root,store}=missingState(t,566);
  for(const gid of [100,200]){
    const p=path.join(store,'2399831_'+gid+'.manifest'),m=JSON.parse(fs.readFileSync(p));
@@ -732,7 +745,7 @@ test('unchanged but truncated file in a changed depot is repaired alongside a mi
 
  const acf=path.join(steam,'steamapps','appmanifest_2399830.acf');
  fs.writeFileSync(acf,fs.readFileSync(acf,'utf8').replace('"size" "3"','"size" "6"').replace('"SizeOnDisk" "9"','"SizeOnDisk" "12"'));
- fs.writeFileSync(path.join(root,'extra.ucas'),'A');
+ fs.writeFileSync(path.join(root,'extra.ucas'),damage);
  fs.unlinkSync(path.join(root,'dlc.bin'));
  await run('scan');await run('start');assert.equal(s.phase,'review',s.message);
  await run('confirm-skip');assert.equal(s.phase,'finished',s.message);
@@ -848,10 +861,10 @@ test('091 one silent block across a long queue recovers after three misses witho
 
 
 // Fault injection uses a temporary Steam library and virtual time only.
-function networkFaults(t,count){
+function networkFaults(t,count,size=512){
   const f=fixture(t),g=f.get(),d=g.depots[0],downloads=new Map(),payload=new Map(),attempts=new Map();
   for(let n=0;n<count;n++){
-    const data=Buffer.alloc(512);data.writeUInt32LE(n);
+    const data=Buffer.alloc(size);data.writeUInt32LE(n);
     const sha=L.sha(data);payload.set(sha,data);
     downloads.set(sha,{sha,len:data.length,compressed:256,file:'sim.ucas'});
   }
@@ -875,6 +888,18 @@ function networkFaults(t,count){
   };
   return {...f,g,job,keys,attempts,deliver,file,run,advance:ms=>{clock+=ms;}};
 }
+test('healthy Steam probe followed by a lost large batch retries only the missing ranges',async t=>{
+  t.mock.method(os,'freemem',()=>4*1024**3);
+  const f=networkFaults(t,84,128*1024),batches=[];
+  await f.run({send:batch=>{
+    batches.push(batch);
+    f.advance(150);
+    if(batches.length!==2)batch.forEach(f.deliver);
+  }});
+  assert.equal(batches[0].length,1);
+  assert.equal(batches[1].length,27);
+  for(const [sha,count] of f.attempts)assert.equal(count,batches[1].includes(sha)?2:1);
+});
 test('fault: two-minute pause and partial late delivery do not time out a healthy request',async t=>{
   const f=networkFaults(t,1),key=f.keys[0];
   let paused=false,ready=false;

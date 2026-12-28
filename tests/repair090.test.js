@@ -52,6 +52,39 @@ test('large blocks keep the single-block pipeline',async t=>{
  const j=E.makeJob({id:2399831,old:'1',target:'2'},manifest(blocks.slice(0,2)),manifest(blocks.slice(2)));
  assert.equal(await apply(g,j,blocks.slice(2)),2);
 });
+test('contiguous Steam-sized cache blocks use bounded 4 MiB writes',async t=>{
+ const size=1024**2, parts=Array.from({length:12},(_,i)=>Buffer.alloc(size,i+1));
+ const {g}=sample(t,Buffer.alloc(size*parts.length));
+ const manifest=chunks=>({files:[{filename:'data.ucas',size:size*chunks.length,sha_content:L.sha(Buffer.concat(chunks)),
+   chunks:chunks.map((b,i)=>({sha:L.sha(b),offset:i*size,cb_original:size,cb_compressed:size}))}]});
+ const j=E.makeJob({id:2399831,old:'1',target:'2'},manifest(parts.map(()=>Buffer.alloc(size))),manifest(parts));
+ t.mock.method(os,'freemem',()=>4*1024**3);
+ assert.equal(await apply(g,j,parts),3);
+});
+test('worker failure during asynchronous read-ahead drains handles, then resumes without fetching',async t=>{
+ const size=1024**2,parts=Array.from({length:12},(_,i)=>Buffer.alloc(size,i+1));
+ const {g}=sample(t,Buffer.alloc(size*parts.length));
+ const manifest=chunks=>({files:[{filename:'data.ucas',size:size*chunks.length,sha_content:L.sha(Buffer.concat(chunks)),
+   chunks:chunks.map((b,i)=>({sha:L.sha(b),offset:i*size,cb_original:size,cb_compressed:size}))}]});
+ const j=E.makeJob({id:2399831,old:'1',target:'2'},manifest(parts.map(()=>Buffer.alloc(size))),manifest(parts));
+ t.mock.method(os,'freemem',()=>4*1024**3);
+ const data=new Map(parts.map(b=>[L.sha(b),b]));
+ await E.prefetch(g,[j],async(_,hash)=>data.get(hash),noop,noop);
+ const w=await E.guardFiles(g,[j]);
+ let calls=0;
+ try{
+   await E.verifyOld(g,[j],noop,w);
+   const write=w.write;
+   w.write=async(...args)=>{
+     if(++calls===2)throw Error('injected worker fault');
+     await write(...args);
+   };
+   await assert.rejects(E.writeJob(g,j,()=>assert.fail(),noop,false,w),/injected worker fault/);
+   assert.equal(calls,2);
+ }finally{await w.close();}
+ await E.writeJob(g,j,()=>assert.fail('unexpected fallback'),noop,true);
+ await E.verifyNew(g,[j],noop);
+});
 test('assistant checks only newer stable releases and shares requests',async()=>{
  const M=require('../src/metrics');
  assert.equal(typeof M.releaseChecker,'function');

@@ -115,6 +115,62 @@ test('damaged retained copy source is checked before accounting',async t=>{
   await inspect();
   assert.equal(await run(),'bz');
 });
+for(const added of [true,false])test('bad first donor, valid duplicate, added='+added,async t=>{
+  const before={a:'abc',b:'abc',...(!added?{x:'123'}:{})};
+  const {g,j,inspect,jobs}=fixture(t,before,{...before,x:'abc'});
+  fs.writeFileSync(path.join(g.root,'a'),'!!!');
+  await inspect();
+  assert.equal(j.counts.download,0);
+  assert.equal(j.counts.cache,0);
+  const tx=await T.prepare(g,jobs,'test',false,E.digest,noop,noop);
+  await T.stage(tx,g,E.cached,E.digest,noop);
+  await E.writeJob(g,j,()=>assert.fail('unexpected fallback'),noop,false);
+  await E.verifyNew(g,jobs,noop);
+  const lock=await T.install(tx,g,E.digest,noop,noop);
+  await lock?.close();
+  assert.equal(fs.readFileSync(path.join(g.root,'x'),'utf8'),'abc');
+});
+test('donor fallback survives restart without a second download',async t=>{
+  const {g,job,jobs,inspect}=fixture(t,{a:'abc',b:'abc',x:'123'},{a:'abc',b:'abc',x:'abc'});
+  fs.writeFileSync(path.join(g.root,'a'),'!!!');
+  await inspect();
+  const identity=E.identityOf({jobs});
+  fs.writeFileSync(path.join(g.work,'started.json'),identity);
+  fs.writeFileSync(path.join(g.root,'x'),'a23');
+  const resumed=job();
+  await E.repairSources(g,[resumed],noop,noop,{recover:true});
+  assert.equal(E.identityOf({jobs:[resumed]}),identity);
+  assert.equal(resumed.counts.download,0);
+  await E.writeJob(g,resumed,()=>assert.fail('late request'),noop,true);
+  await E.verifyNew(g,[resumed],noop);
+});
+test('both donors damaged, staged match and repeated target need one distinct request',async t=>{
+  const {g,j,put,inspect}=fixture(t,{a:'abc',b:'abc',x:'123'},{a:'abc',b:'abc',x:'abbc'},true);
+  for(const file of ['a','b'])fs.writeFileSync(path.join(g.root,file),'a!!');
+  put('x','!!!c');
+  await inspect();
+  assert.deepEqual([...j.downloads.keys()],[L.sha('b')]);
+  assert.equal(j.counts.cache,1);
+  fs.writeFileSync(path.join(g.root,'b'),'abc');
+  await inspect();
+  assert.equal(j.counts.download,0);
+});
+test('audit stamp rejects a replacement before writes',async t=>{
+  const {g,jobs}=fixture(t,{a:'abc',b:'def'},{a:'abc',b:'ghi'});
+  await E.repairSources(g,jobs,noop,noop,{audit:true});
+  fs.writeFileSync(path.join(g.root,'a'),'bad');
+  assert.throws(()=>require('../src/reuse').validate(g,jobs),{code:'ARK-3303'});
+});
+test('sparse staged tail probe skips unrelated ranges, including when another file is absent',async t=>{
+  const {put,inspect,j}=fixture(t,{a:'abcdefgh',b:'1'},{a:'abcdefgZ',b:'2'},true);
+  put('a','abcdefgZ');
+  const read=fs.readSync;
+  let bytes=0;
+  t.mock.method(fs,'readSync',(...args)=>{const n=read(...args);bytes+=n;return n;});
+  await inspect();
+  assert.equal(j.counts.download,1);
+  assert.equal(bytes,1);
+});
 test('misplaced chunks in a damaged archive survive resume and a cycle',async t=>{
   const {j,g,jobs,run}=fixture(t,{a:'abcde'},{a:'abcdf'});
   fs.writeFileSync(path.join(g.root,'a'),'badc?');

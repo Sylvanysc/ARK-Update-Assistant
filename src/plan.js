@@ -42,7 +42,7 @@ function normalize(m) {
 }
 
 // ops per changed file: keep (already in place), move (copy from old data), download (new data)
-function buildPlan(oldM, newM, repairs) {
+function buildPlan(oldM, newM, repairs, alternatives) {
   const key = (n) => n.toLowerCase();
   const oldFiles = new Map(
     oldM.files.filter((f) => !(f.flags & DIR_FLAG)).map((f) => [key(f.filename), f]),
@@ -55,6 +55,11 @@ function buildPlan(oldM, newM, repairs) {
       if (!oldChunks.has(c.sha))
         oldChunks.set(c.sha, { file: f.filename, offset: c.offset, len: c.cb_original });
     }
+  }
+
+  for (const [hash, source] of alternatives || []) {
+    if (source) oldChunks.set(hash, source);
+    else oldChunks.delete(hash);
   }
 
   const files = [];

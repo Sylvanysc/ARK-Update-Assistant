@@ -346,7 +346,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       phase('old','正在检查本次补丁涉及的文件，复用已更新的数据块。');
       s.done.old=0;
     }
-    const audit=!!(g.flags&128) || (!!(g.flags&32) && !plan.jobs.some(j=>j.restored?.length));
+    const audit=!!(g.flags&(32|128));
     if(!recover){
       s.totals=plan.totals;
       s.totals.old=plan.jobs.reduce((sum,j)=>sum+(audit?

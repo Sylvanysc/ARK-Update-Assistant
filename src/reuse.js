@@ -33,6 +33,112 @@ function block(fd,offset,len){
   }
   return buf;
 }
+// A move can borrow a block from a retained file which is not being
+// patched. Do not discover a bad donor after the Steam client has exited.
+async function moveAlternatives(g,j,stamps,repairs,gate){
+  const groups=new Map(),mutable=new Set(j.plan.files.map(f=>f.filename));
+  for(const f of j.plan.files)for(const op of f.ops){
+    const src=op.src;
+    if(!src || mutable.has(src.file) || stamps.has(src.file))continue;
+    if(!groups.has(src.file))groups.set(src.file,new Map());
+    groups.get(src.file).set(src.offset,op);
+  }
+  const failed=new Map(),alternatives=new Map();
+  let bytes=0;
+  async function check(file,rows,retry){
+    await gate();
+    const p=location(g,{file}),st=L.plainExact(p),fd=fs.openSync(p,'r');
+    try{
+      L.check(same(st,fs.fstatSync(fd,{bigint:true})),changed,'ARK-3303');
+      for(const [offset,op] of rows){
+        if(retry && !failed.has(op.sha))continue;
+        const b=block(fd,offset,op.len);
+        if(b && L.sha(b)===op.sha){
+          if(retry){
+            alternatives.set(op.sha,{file,offset,len:op.len});
+            failed.delete(op.sha);
+          }
+        }else if(!retry){
+          failed.set(op.sha,op);
+          alternatives.set(op.sha,null);
+        }
+        bytes+=op.len;
+        if(bytes>=16*1024**2){
+          bytes=0;await new Promise(resolve=>setImmediate(resolve));await gate();
+        }
+      }
+      L.check(same(st,L.plainExact(p)),changed,'ARK-3303');
+    }finally{fs.closeSync(fd);}
+  }
+  for(const [file,rows] of groups)await check(file,rows,false);
+  if(!failed.size)return;
+  // Walk the manifest once on a miss, not once per duplicate. Never
+  // introduce a move from a source that may be renamed during recovery.
+  const outgoing=new Set(j.layout.map(r=>r.from));
+  for(const f of j.manifests.oldM.files){
+    if(!failed.size)break;
+    const file=f.filename;
+    if(f.flags&64 || outgoing.has(file) || (mutable.has(file) && !stamps.has(file)))continue;
+    const rows=new Map();
+    for(const c of repairs.get(file)?.sources ?? f.chunks){
+      const op=failed.get(c.sha);
+      if(!op || op.len!==c.cb_original || groups.get(file)?.has(c.offset))continue;
+      rows.set(c.offset,op);
+    }
+    if(rows.size)await check(file,rows,true);
+  }
+  return alternatives;
+}
+// Try the requested positions first. A few widely spaced samples let a
+// surviving middle or tail block reveal a shared shift despite a bad prefix.
+function* positions(rows,downloads,shifts,size){
+  const pending=i=>downloads.has(rows[i].sha);
+  const first=rows.findIndex(r=>downloads.has(r.sha));
+  if(first<0)return;
+  const visited=new Uint8Array(rows.length);
+  let last=rows.length-1;
+  while(last>first && !pending(last))last--;
+  const samples=new Set([first,(first+last)>>>1,last,first+((last-first)>>>2),last-((last-first)>>>2)]);
+  let shift=0,budget=32*1024**2,tries=24;
+  for(const i of samples){
+    if(!pending(i))continue;
+    visited[i]=1;
+    if(yield [i,0])continue;
+    const len=rows[i].cb_original;
+    if(len<65536 || !pending(i))continue;
+    for(const n of shifts){
+      if(!tries || budget<len)break;
+      const offset=rows[i].offset+n;
+      if(offset<0 || offset+len>size)continue;
+      tries--;budget-=len;
+      if(yield [i,n]){shift=n;break;}
+    }
+    if(shift)break;
+  }
+  for(let i=first;i<=last && downloads.size;i++){
+    if(!pending(i))continue;
+    if(shift && (yield [i,shift])){
+      visited[i]=1;
+      continue;
+    }
+    if(!visited[i] && pending(i)){
+      visited[i]=1;
+      yield [i,0];
+    }
+  }
+  // A missing hash may be at any other manifest boundary. Only search
+  // while this file still needs data, never on behalf of an absent sibling.
+  if(!downloads.size)return;
+  const missing=new Set(),lengths=new Set();
+  for(let i=first;i<=last;i++)if(pending(i)){
+    missing.add(rows[i].sha);
+    lengths.add(rows[i].cb_original);
+  }
+  for(let i=0;i<rows.length && missing.size;i++){
+    if(visited[i] || !lengths.has(rows[i].cb_original))continue;
+    yield [i,0,missing];
+  }
+}
 function account(j){
   let cache=0,download=0;
   for(const op of j.downloads.values()){cache+=op.len;download+=op.compressed;}
@@ -56,7 +162,7 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
     }
     j.refs.clear();
     let index;
-    async function probe(file,rows,stage,size){
+    async function probe(file,rows,stage,size,alternate=false){
       const p=location(g,{file,stage});
       let fd,st;
       try{
@@ -71,7 +177,7 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
         if(!same(st,fs.fstatSync(fd,{bigint:true})))return;
         // repairSources already authenticated these exact ranges. The
         // writer will still re-hash each block under its live handle.
-        if(!stage && verified.has(file) && same(st,verified.get(file))){
+        if(!stage && !alternate && verified.has(file) && same(st,verified.get(file))){
           for(const ref of rows){
             j.refs.set(ref.op.sha,{...ref,st});
             j.downloads.delete(ref.op.sha);
@@ -88,46 +194,41 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
         // file-identity-bound checkpoint. Re-probe all displaced matches.
         const saved=stage && index?.get(file,st);
         const bits=stage && index && (saved?Buffer.from(saved,'base64'):Buffer.alloc(Math.ceil(rows.length/8)));
-        let shift=0,probes=8,extra=0,dirty=false;
-        for(const [i,row] of rows.entries()){
-          if(!j.downloads.size)break;
-          const len=stage?row.cb_original:row.op.len;
-          if(bits && (bits[i>>3]&(1<<(i&7)))){
-            const op=j.downloads.get(row.sha);
-            if(op && op.len===len){
-              j.refs.set(row.sha,{file,stage,offset:row.offset,op,st});
-              j.downloads.delete(row.sha);
-              staged+=len;skipped+=len;
-            }
-            continue;
+        let dirty=false;
+        if(bits && saved)for(const [i,row] of rows.entries()){
+          if(!(bits[i>>3]&(1<<(i&7))))continue;
+          const op=j.downloads.get(row.sha);
+          if(op && op.len===row.cb_original){
+            j.refs.set(row.sha,{file,stage,offset:row.offset,op,st});
+            j.downloads.delete(row.sha);
+            staged+=op.len;skipped+=op.len;
           }
-          const attempt=displacement=>{
-            const offset=row.offset+displacement;
-            if(offset<0 || BigInt(offset+len)>st.size)return false;
-            const buf=block(fd,offset,len);
-            if(!buf)return false;
-            volume+=len;
-            const hash=L.sha(buf),op=j.downloads.get(hash);
-            if(bits && !displacement && hash===row.sha){
-              bits[i>>3]|=1<<(i&7);
-              dirty=true;
-            }
-            if(!op || len!==op.len || (!stage && hash!==row.op.sha))return false;
+        }
+        const probes=stage?positions(rows,j.downloads,shifts,Number(st.size)):null;
+        let matched=false,k=0;
+        while(j.downloads.size){
+          const item=stage?probes.next(matched).value:k<rows.length?[k++,0]:null;
+          if(!item)break;
+          const [i,displacement,missing]=item,row=rows[i];
+          const len=stage?row.cb_original:row.op.len;
+          const offset=row.offset+displacement;
+          matched=false;
+          if(!stage && !j.downloads.has(row.op.sha))continue;
+          if(offset<0 || BigInt(offset+len)>st.size)continue;
+          const buf=block(fd,offset,len);
+          if(!buf)continue;
+          volume+=len;
+          const hash=L.sha(buf),op=j.downloads.get(hash);
+          matched=hash===(stage?row.sha:row.op.sha);
+          if(bits && !displacement && matched){
+            bits[i>>3]|=1<<(i&7);
+            dirty=true;
+          }
+          if(op && len===op.len && (stage || matched)){
             j.refs.set(hash,{file,stage,offset,op,st});
             j.downloads.delete(hash);
+            missing?.delete(hash);
             if(stage)staged+=len;else local+=len;
-            return true;
-          };
-          if(!attempt(shift) && stage && j.downloads.has(row.sha)){
-            if(shift && attempt(0))shift=0;
-            else if(len>=65536 && probes>0 && extra<16*1024**2){
-              for(const n of shifts){
-                if(n===shift)continue;
-                if(probes<=0 || extra+len>16*1024**2)break;
-                probes--;extra+=len;
-                if(attempt(n)){shift=n;break;}
-              }
-            }
           }
           if(volume>=16*1024**2){
             checked+=volume;volume=0;
@@ -143,6 +244,30 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
     for(const [file,rows] of groups){
       await gate();
       await probe(file,rows,false);
+    }
+    // Look up alternate manifest locations only after a primary failed.
+    // Additions are assembled before overwrites. For other destinations
+    // only outgoing files are safe to read as external references.
+    if(groups.size && j.downloads.size){
+      const failed=new Map();
+      for(const rows of groups.values())for(const ref of rows)
+        if(j.downloads.has(ref.op.sha))failed.set(ref.op.sha,ref);
+      const added=new Set(j.layout.filter(r=>r.kind==='added').map(r=>r.to));
+      const outgoing=new Set(j.layout.map(r=>r.from).filter(Boolean));
+      for(const f of j.manifests.oldM.files){
+        if(!failed.size)break;
+        const file=f.filename,rows=[];
+        if(f.flags&64)continue;
+        for(const c of f.chunks){
+          const first=failed.get(c.sha);
+          if(!first || first.op.len!==c.cb_original || (file===first.file && c.offset===first.offset))continue;
+          if(added.has(first.op.file)||outgoing.has(file))rows.push({file,offset:c.offset,op:first.op});
+        }
+        if(!rows.length)continue;
+        await gate();
+        await probe(file,rows,false,undefined,true);
+        for(const r of rows)if(!j.downloads.has(r.op.sha))failed.delete(r.op.sha);
+      }
     }
     if(g.partial && j.downloads.size){
       const affected=new Set(j.plan.files.map(f=>f.filename));
@@ -164,6 +289,10 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
 }
 function validate(g,jobs){
   for(const j of jobs){
+    for(const [name,st] of j.audited||[]){
+      const p=location(g,{file:name});
+      L.check(fs.existsSync(p) && same(st,L.plainExact(p)),changed,'ARK-3303');
+    }
     const seen=new Set();
     for(const ref of j.refs?.values()||[]){
       if(!ref.st || seen.has(ref.st))continue;
@@ -197,4 +326,4 @@ function read(g,j,op,ref){
     return buf;
   }finally{if(pool?.fd!==fd)fs.closeSync(fd);}
 }
-module.exports={plan,inspect,read,validate,close};
+module.exports={plan,moveAlternatives,inspect,read,validate,close};

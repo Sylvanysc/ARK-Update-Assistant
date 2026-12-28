@@ -1,4 +1,10 @@
-ARK Update Assistant · Windows x64 · v0.9.2
+ARK Update Assistant · Windows x64 · v0.9.3
+
+Changes in v0.9.3
+
+When Steam reports missing or damaged files, the assistant checks for additional corruption. This can take longer on the first scan. Routine patches still use targeted checks.
+The assistant tries verified duplicate blocks before downloading replacements. For interrupted Steam updates it checks missing ranges first and looks for displaced data in staging.
+Steam request batching, independent download ramp-up and consecutive writes have been tuned. Actual speed depends on your connection and disk.
 
 Changes in v0.9.2
 

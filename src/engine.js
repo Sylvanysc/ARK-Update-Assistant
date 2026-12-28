@@ -12,7 +12,7 @@ const add = (items, map) => items.reduce((t, v) => t + map(v), 0);
 const files = (m) => m.files.filter((f) => !(f.flags & 64));
 const layoutOps = require('./layout');
 const fail = '清单包含路径冲突或不支持的文件类型，请使用 Steam 更新。';
-function makeJob(d, oldM, newM, repairs) {
+function makeJob(d, oldM, newM, repairs, alternatives) {
   const old = files(oldM).map(fileForPatch),
     next = files(newM).map(fileForPatch),
     map = new Map(old.map((f) => [f.filename.toLowerCase(), f]));
@@ -45,7 +45,7 @@ function makeJob(d, oldM, newM, repairs) {
   const targets = new Map(next.map(f => [f.filename, f.sha_content]));
   const { layout, retained, existing } = layoutOps.classify(old, next);
   // No in-place instruction may depend on a source that could already be moved on restart.
-  const plan = buildPlan({files: retained}, {files: existing}, repairs);
+  const plan = buildPlan({files: retained}, {files: existing}, repairs, alternatives);
   check(!plan.deleted.length, fail);
   const downloads = new Map();
   for (const row of layout) if (row.kind === 'added')
@@ -354,19 +354,22 @@ function cached(g, j, op, stamps) {
 // download pass; the writer still checks the payload it actually consumes.
 async function verifyStored(g,j,op,stamps) {
   if(op.len<65536)return !!cached(g,j,op,stamps);
+  return !!(await readStored(g,j,op,stamps));
+}
+async function readStored(g,j,op,stamps) {
   const file=cacheFile(g,j,op);
   let h;
   try {
     const st=plainExact(file);
-    if(st.size!==BigInt(op.len))return false;
+    if(st.size!==BigInt(op.len))return null;
     h=await fs.promises.open(file,'r');
     const bytes=await readAt(h,0,op.len);
-    if(bytes.length!==op.len || sha(bytes)!==op.sha)return false;
-    stamps.set(op.sha,stamp(st));
-    stamps.index?.set(op.sha,st);
-    return true;
+    if(bytes.length!==op.len || sha(bytes)!==op.sha)return null;
+    stamps?.set(op.sha,stamp(st));
+    stamps?.index?.set(op.sha,st);
+    return bytes;
   } catch(e) {
-    if(e.code==='ENOENT')return false;
+    if(e.code==='ENOENT')return null;
     throw e;
   } finally {await h?.close();}
 }
@@ -485,7 +488,10 @@ async function prefetch(g, jobs, fetch, step, gate, windowChanged = () => {}, op
       clean=retried?0:clean+1;
       count++; bytes+=size;
       if (retried) retries++;
-      if (!manual && (retries>=Math.max(2,Math.ceil(limit/2)) || count>=Math.max(4,2*limit) || (count>=2 && elapsed>=8000))) {
+      // A clean first wave is enough to start ramping. Subsequent samples
+      // need two waves to distinguish throughput from a burst of arrivals.
+      const sampleSize=!lastLimit && !retries && elapsed<2000 ? limit : 2*limit;
+      if (!manual && (retries>=Math.max(2,Math.ceil(limit/2)) || count>=Math.max(4,sampleSize) || (count>=2 && elapsed>=8000))) {
         const rate=bytes/Math.max(1,elapsed);
         const measured=elapsed>=250 && previous>0;
         declines=measured && rate<previous*0.8 ? declines+1 : 0;
@@ -679,6 +685,14 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       }
     }
     const ahead=new Map(), smallBlock=256*1024;
+    // Amortize worker acknowledgements for long runs of Steam-sized blocks.
+    // Short runs, low memory, recovery and dependency barriers stay conservative.
+    const batchSizeAt=i=>{
+      const a=steps[i],b=steps[i+1],c=steps[i+2];
+      const adjacent=(x,y)=>y && !y.stash && y.op.type==='download' &&
+        x.op.file===y.op.file && x.op.offset+x.op.len===y.op.offset;
+      return adjacent(a,b) && adjacent(b,c) ? 1024**2 : smallBlock;
+    };
     function readCached(op){
       if(!ahead.has(op))return cached(g,j,op);
       const bytes=ahead.get(op);
@@ -756,10 +770,11 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       // One header and acknowledgement per adjacent run. Stream the buffers
       // without copying them to a second, concatenated Node allocation.
       let payload=b,bytes=b.length;
-      if(direct && o.type==='download' && b.length<=smallBlock && os.freemem()>=512*1024**2){
+      const maxBlock=direct && o.type==='download'?batchSizeAt(index):smallBlock;
+      if(direct && o.type==='download' && b.length<=maxBlock && os.freemem()>=512*1024**2){
         while(index+1<steps.length && (!Array.isArray(payload)||payload.length<16)){
           const {op,stash}=steps[index+1];
-          if(stash || op.type!=='download' || op.len>smallBlock || op.file!==o.file ||
+          if(stash || op.type!=='download' || op.len>maxBlock || op.file!==o.file ||
              op.offset!==o.offset+bytes || bytes+op.len>4*1024**2)break;
           const block=readCached(op);
           if(!block)break;
@@ -770,22 +785,34 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
       // Read at most one more contiguous run while the worker drains this
       // request. Keep per-chunk hashes and never prefetch across a barrier.
       const next=steps[index+1];
-      const pending=writer.write(o.file,o.offset,payload);
+      // A changed memory budget or a cache miss may shorten this run.
+      // Release unused read-ahead before starting another bounded batch.
+      ahead.clear();
+      const pending=[writer.write(o.file,o.offset,payload)];
       try {
         if(direct && next && !next.stash && next.op.type==='download' &&
            next.op.file===o.file && next.op.len<=4*1024**2){
           let offset=next.op.offset;
-          const slots=next.op.len>smallBlock || os.freemem()<512*1024**2?1:16;
-          for(let i=index+1;i<steps.length && ahead.size<slots;i++){
+          const aheadLimit=batchSizeAt(index+1);
+          const slots=next.op.len>aheadLimit || os.freemem()<512*1024**2?1:16;
+          for(let i=index+1;i<steps.length && i<=index+slots;i++){
             const {op,stash}=steps[i];
             if(stash || op.file!==o.file || op.type!=='download' ||
-              op.offset!==offset || (i>index+1 && op.len>smallBlock) || offset-next.op.offset+op.len>4*1024**2)break;
-            const data=cached(g,j,op);
-            if(!data)break;
-            ahead.set(op,data);offset+=op.len;
+              op.offset!==offset || (i>index+1 && op.len>aheadLimit) || offset-next.op.offset+op.len>4*1024**2)break;
+            if(op.len>smallBlock && !j.refs?.has(op.sha)){
+              pending.push(readStored(g,j,op).then(data=>{if(data)ahead.set(op,data);}));
+            }else{
+              const data=cached(g,j,op);
+              if(!data)break;
+              ahead.set(op,data);
+            }
+            offset+=op.len;
           }
         }
-      } finally { await pending; }
+      } finally {
+        const failure=(await Promise.allSettled(pending)).find(r=>r.status==='rejected');
+        if(failure)throw failure.reason;
+      }
       journal?.retire(o,s.fromStash||overlap);
       await checkpoint(bytes,s.fromStash||overlap);
       step(bytes, j.d, o.file);

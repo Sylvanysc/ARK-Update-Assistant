@@ -94,7 +94,8 @@ function repairSelection(g){
   try{
     if(L.plain(marker).size>16*1024**2)throw problem(3308);
     const rows=JSON.parse(fs.readFileSync(marker,'utf8'));
-    return new Map(rows.filter(r=>Array.isArray(r[5])).map(r=>[r[0],new Set(r[5])]));
+    return new Map(rows.filter(r=>Array.isArray(r[5]) || (r[3] && r[1]===r[2]))
+      .map(r=>[r[0],new Set(r[5]||[])]));
   }catch{throw problem(3308);}
 }
 function repairJob(g,d,prev,dest,selection){
@@ -165,9 +166,9 @@ function discover(g){
     return repairJob(g,d,prev,dest,selection);
   });
   const witnesses=[];
-  // Unchanged depots need no data scan on a lock alone. For missing files
-  // reconcile sizes first, then reserve the original deep audit for an
-  // unexplained missing-file flag.
+  // A missing file does not explain away other corruption. Classify all
+  // unchanged depots before deciding whether a repair plan is needed.
+  const pending=[];
   const missingFlag=!!(g.flags&(32|128) || g.missingExe);
   if(missingFlag || jobs.some(j=>j.layout.length)){
     for(const d of g.depots)if(!jobs.some(j=>j.d.id===d.id)){
@@ -177,18 +178,22 @@ function discover(g){
         if(files.reduce((n,f)=>n+f.size,0)!==d.size)throw problem(3301);
         const same={...d,target:d.old};
         const extra=repairJob(g,same,m,m,selection);
-        if((g.flags&128) || extra.restored.length || extra.suspect.size
-          || selection?.has(d.id)){
-          jobs.push(extra);continue;
-        }
-        for(const f of files)audit.push({name:f.filename,hash:f.sha_content,size:f.size,d});
-      }
-      witnesses.push({d:{...d,target:d.old},targetHash:P.fingerprint(m),
-        ownership:m.files.filter(f=>!(f.flags&64)).map(f=>f.filename.toLowerCase())});
+        pending.push({d,m,files,extra});
+      }else pending.push({d,m});
     }
   }
+  const mixed=(g.flags&32) && (jobs.some(j=>j.restored.length) || pending.some(p=>p.extra?.restored.length));
+  for(const {d,m,files,extra} of pending){
+    // Preserve the job/witness split of interrupted writes, including 0.9.2.
+    if(extra && (selection ? selection.has(d.id) :
+      mixed || (g.flags&128) || extra.restored.length || extra.suspect.size)){
+      jobs.push(extra);continue;
+    }
+    for(const f of files||[])audit.push({name:f.filename,hash:f.sha_content,size:f.size,d});
+    witnesses.push({d:{...d,target:d.old},targetHash:P.fingerprint(m),
+      ownership:m.files.filter(f=>!(f.flags&64)).map(f=>f.filename.toLowerCase())});
+  }
   E.validatePlan(next,jobs,witnesses);
-  if(jobs.some(j=>j.restored.length))audit.length=0;
   for(const f of audit)inspectFile(next,f);
   if(g.missingExe && !g.interrupted && !jobs.some(j=>j.restored?.some(n=>/^ShooterGame[\\/]Binaries[\\/]Win64[\\/]ArkAscended\.exe$/i.test(n))))
     throw problem(3308);
@@ -435,8 +440,15 @@ async function transfer(g,jobs,step,waitForResume,show,options,receipts){
         }
         if(stalled || slow){
           window=9;batchLimit=9;dispatchCost=0;delivered=0;
-        }else if(delivered>=window && window<36){
+        }else if(delivered>=window && window<maxOutstanding){
           window+=9;delivered=0;
+        }else if(completed && arrivals===1 && window===18 && !tail && !retrying.size &&
+            largest>=65536 && largest<=1024**2 && E.transferCapacity(largest,0)>=27 &&
+            rows[0].attempts===1 && now()-rows[0].sent<2000){
+          // Keep the fast path staggered. Amortize expensive launches only
+          // when command forwarding itself limits delivery.
+          window=27;
+          if(dispatchCost>=90)batchLimit=27;
         }
         if(completed||stalled){poll=12;show(active.size);}
         // Keep collecting while steam.exe forwards a batch and exits. Never

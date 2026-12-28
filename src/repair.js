@@ -92,7 +92,7 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
   const E=require('./engine'),saved=recover?recorded(g):null;
   const result={files:0,ready:0,reused:0,names:[]};
   for(const j of jobs){
-    if(!j.manifests || (recover&&!saved?.has(j.d.id)))continue;
+    if(!j.manifests)continue;
     const {oldM,newM}=j.manifests;
     // Lazy, depot-scoped index. Do not allocate it for intact files.
     let targets;
@@ -106,7 +106,7 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
     }
     const index=!recover && resumeDir ? require('./resume').open(resumeDir,g,j,'sources') : null;
     const old=new Map(oldM.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,P.fileForPatch(f)]));
-    const repairs=new Map(),stamps=new Map(),selected=saved?.get(j.d.id);
+    const repairs=new Map(),stamps=new Map(),selected=recover?(saved?.get(j.d.id) || new Set()):null;
     try{
       for(const raw of newM.files){
         if(raw.flags&64)continue;
@@ -144,8 +144,13 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
         stamps.set(name,stamp);
       }
     }finally{index?.flush();}
-    if(repairs.size || selected || j.rebuilt){
-      const next=E.makeJob(j.d,oldM,newM,repairs);
+    // Unchanged files are outside verifyOld. Check only the ranges they
+    // lend. Rebuild the dependency graph if a different source is needed.
+    let next=repairs.size || selected?.size || j.rebuilt
+      ? E.makeJob(j.d,oldM,newM,repairs) : j;
+    const alternatives=await require('./reuse').moveAlternatives(g,next,stamps,repairs,gate);
+    if(alternatives)next=E.makeJob(j.d,oldM,newM,repairs,alternatives);
+    if(next!==j){
       // Keep the original manifest fingerprints and restored file selection.
       for(const key of ['plan','counts','downloads','refs','peak','ramLimit','ramPeak','spill'])
         if(key in next)j[key]=next[key];
@@ -153,7 +158,12 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
       for(const f of j.plan.files)if(repairs.has(f.filename))
         for(const op of f.ops)if(op.type!=='download')result.reused+=op.len;
     }
-    for(const f of j.plan.files)f.checked=stamps.get(f.filename);
+    for(const f of j.plan.files){
+      f.checked=stamps.get(f.filename);
+      stamps.delete(f.filename);
+    }
+    // Recheck the identity of audited but unmodified files before writing.
+    j.audited=stamps;
   }
   const reuse=await require('./reuse').inspect(g,jobs,gate,onProbe,resumeDir);
   if(reuse.skipped)result.skipped=(result.skipped||0)+reuse.skipped;
