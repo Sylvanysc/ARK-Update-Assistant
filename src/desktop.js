@@ -133,9 +133,11 @@ function inspectFile(g,f){
 async function verifyUnchanged(g,plan,step,gate){
   for(const f of plan.audit){
     await gate();
-    const actual=await E.digest(inspectFile(g,f),async n=>{step(n,f.d,f.name);await gate();});
-    if(actual!==f.hash)throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
+    const file=inspectFile(g,f),stamp=L.plainExact(file);
+    const actual=await E.digest(file,async n=>{step(n,f.d,f.name);await gate();});
+    if(actual!==f.hash || !E.sameChunk(stamp,L.plainExact(file)))throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
       {code:'ARK-4001',failedFile:path.win32.basename(f.name)});
+    (plan.audited??=new Map()).set(f.name,stamp);
   }
 }
 function discover(g){

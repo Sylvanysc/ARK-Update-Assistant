@@ -1,4 +1,10 @@
-ARK Update Assistant · Windows x64 · v0.9.3
+ARK Update Assistant · Windows x64 · v0.9.4
+
+Changes in v0.9.4
+
+Reduce repeat downloads. The assistant follows shifts that vary across a staged file and checks other relevant staged files in the same Steam depot for misplaced chunks. Verified matches save both a download and a separate cache copy.
+Recheck files on resume. When Steam flags missing or corrupt files, the assistant rechecks previously audited files whose manifest content stayed the same. It attempts to repair deletions, truncation and same-size corruption that occurred during the interruption. If more data is needed, sign in to Steam when prompted, pause ARK in Steam and keep the cache.
+Avoid false completion. Before committing the installation record, the assistant checks that audited files outside the write plan have stayed unchanged. If they have changed, it stops and preserves recovery information. Routine patches still use targeted checks.
 
 Changes in v0.9.3
 

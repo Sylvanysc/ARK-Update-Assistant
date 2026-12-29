@@ -2,10 +2,10 @@
 
 [简体中文](README.md) · **English**　|　ARK: Survival Ascended on Steam · Windows x64
 
-**[Download v0.9.3 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.3/ARK-Update-Assistant-v0.9.3-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.9.3)
+**[Download v0.9.4 for Windows x64](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/download/v0.9.4/ARK-Update-Assistant-v0.9.4-win-x64.zip)** · [Release notes and SHA-256 checksums](https://github.com/Sylvanysc/ARK-Update-Assistant/releases/tag/v0.9.4)
 
 > [!IMPORTANT]
-> **Upgrade to v0.9.3 before your next patch, especially if a Steam update was interrupted.** Stop using v0.9.0 and v0.9.1 because they can download duplicate data and overestimate disk space. If the assistant is already writing files or committing an update, let it finish before closing it.
+> **Upgrade to v0.9.4 before your next patch, especially if a Steam update was interrupted.** Stop using v0.9.0 and v0.9.1 because they can download duplicate data and overestimate disk space. If the assistant is already writing files or committing an update, let it finish before closing it.
 
 Why does Steam need so much free space for a small download? Even a small patch can require room to rebuild a large game archive. ARK Update Assistant reuses data already on disk, downloads missing chunks and writes them back to existing files in place.
 
@@ -14,18 +14,17 @@ Why does Steam need so much free space for a small download? Even a small patch 
 ![v0.9.0 desktop window with Scorched Earth and simulated installation data, shown in Chinese](docs/desktop-full.png)
 
 > [!WARNING]
-> **Back up your saves first.** The assistant patches files in place without a complete rollback copy. Interruptions may require a Steam repair or a fresh download. We tested simulated downloads, patches and recovery in v0.9.3. A complete live patch has yet to be tested end to end.
+> **Back up your saves first.** The assistant patches files in place without a complete rollback copy. Interruptions may require a Steam repair or a fresh download. We tested simulated downloads, patches and recovery in v0.9.4. A complete live patch has yet to be tested end to end.
 
-## What’s new in v0.9.3
+## What’s new in v0.9.4
 
-- **Smaller downloads and less temporary storage.** When resuming a Steam update, the assistant checks the expected locations of missing chunks first. If the beginning of a staged file is damaged, it also samples the middle and end to locate shifted data.
-- **More complete repairs.** When Steam reports missing or corrupt files, the assistant also checks for damage in other files whose sizes still match. This can take longer on the first scan. Routine updates still check only the files and ranges involved in the patch.
-- **Fallback copies before writing.** If a source chunk fails verification, the assistant looks for a valid copy in the same depot before starting the write. This reduces interruptions during patching.
-- **Faster transfers and writes.** The assistant adjusts request batches to Steam’s response time. Independent downloads ramp up sooner on stable connections. During consecutive writes, the assistant reads and verifies the next batch in parallel. Speeds depend on the network and disk.
+- **Reduce repeat downloads.** The assistant follows shifts that vary across a staged file and checks other relevant staged files in the same Steam depot for misplaced chunks. Verified matches save both a download and a separate cache copy.
+- **Recheck files on resume.** When Steam flags missing or corrupt files, the assistant rechecks previously audited files whose manifest content stayed the same. It attempts to repair deletions, truncation and same-size corruption that occurred during the interruption. If more data is needed, sign in to Steam when prompted, pause ARK in Steam and keep the cache.
+- **Avoid false completion.** Before committing the installation record, the assistant checks that audited files outside the write plan have stayed unchanged. If they have changed, it stops and preserves recovery information. Routine patches still use targeted checks.
 
 **Seeing ARK-3304 in Steam client mode?** Stay signed in to Steam, pause ARK in Steam Downloads and keep the cache. Select **Rescan and resume** in the assistant, then confirm your backup choice. If this keeps happening, switch to independent downloads and exit Steam when prompted.
 
-[Test results for v0.9.3 (Chinese)](docs/TEST-v0.9.3.md)
+[Test results for v0.9.4 (Chinese)](docs/TEST-v0.9.4.md)
 
 ![Mini mode with simulated progress and speed, shown in Chinese](docs/desktop-mini.png)
 
@@ -85,7 +84,7 @@ Select **Try demo → Preview QR screen → Simulate approval → Simulate backu
 This build uses a temporary self-signed certificate. Windows may show an unknown publisher. Do not install the certificate or disable security protections. Run this command in PowerShell from the download folder and compare the result with `SHA256SUMS.txt` on the release page. If they differ, do not run the file.
 
 ```powershell
-Get-FileHash .\ARK-Update-Assistant-v0.9.3-win-x64.zip -Algorithm SHA256
+Get-FileHash .\ARK-Update-Assistant-v0.9.4-win-x64.zip -Algorithm SHA256
 ```
 
 You can also close ARK and use **Manage saves → Back up now** without signing in. Each backup creates a separate `ARK-Saves-<timestamp>-<id>` folder with maps, characters, tribes, transfers, mod saves and settings from `ShooterGame\Saved`. Top-level caches, temporary files, logs and crash reports are skipped. The assistant checks SHA-256 hashes and records them in `backup.json`. This verifies that the copy matches its source. It cannot tell whether the original save loads in ARK.
@@ -148,7 +147,7 @@ Keep sign-in QR codes, verification codes, tokens, console links, saves, full co
 
 ## Technical reference
 
-[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.9.3 release notes](docs/RELEASE.md)
+[Write protection and manifest checks (Chinese)](docs/HARDENING.md) · [File changes and recovery (Chinese)](docs/STRUCTURAL.md) · [v0.9.4 release notes](docs/RELEASE.md)
 
 <details>
 <summary>Disk space, file handling and local data</summary>
@@ -181,10 +180,10 @@ node tools/panel.js --test
 node tools/panel-test.js
 node tools/build.js --versioned --local-test-sign
 .\tools\package.ps1 -Versioned
-node tools/provenance.js dist/v0.9.3
+node tools/provenance.js dist/v0.9.4
 ```
 
-The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.9.3`.
+The build and packaging steps download the matching Node.js license, check the executable in a temporary directory and write the release files to `dist/v0.9.4`.
 
 </details>
 

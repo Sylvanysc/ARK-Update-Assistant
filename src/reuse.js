@@ -96,34 +96,45 @@ function* positions(rows,downloads,shifts,size){
   const first=rows.findIndex(r=>downloads.has(r.sha));
   if(first<0)return;
   const visited=new Uint8Array(rows.length);
+  const end=rows.at(-1),delta=size-end.offset-end.cb_original;
   let last=rows.length-1;
   while(last>first && !pending(last))last--;
   const samples=new Set([first,(first+last)>>>1,last,first+((last-first)>>>2),last-((last-first)>>>2)]);
-  let shift=0,budget=32*1024**2,tries=24;
-  for(const i of samples){
-    if(!pending(i))continue;
-    visited[i]=1;
-    if(yield [i,0])continue;
-    const len=rows[i].cb_original;
-    if(len<65536 || !pending(i))continue;
-    for(const n of shifts){
-      if(!tries || budget<len)break;
-      const offset=rows[i].offset+n;
-      if(offset<0 || offset+len>size)continue;
-      tries--;budget-=len;
-      if(yield [i,n]){shift=n;break;}
-    }
-    if(shift)break;
-  }
+  // Probe near each break, then back off on long corrupt or empty runs.
+  // Keep the distributed anchors for surviving islands in large sparse files.
+  let shift=0,misses=0,unresolved=first,nextProbe=first;
   for(let i=first;i<=last && downloads.size;i++){
     if(!pending(i))continue;
-    if(shift && (yield [i,shift])){
+    const row=rows[i],len=row.cb_original;
+    let hit=shift && (yield [i,shift]);
+    if(!hit){
       visited[i]=1;
-      continue;
+      hit=yield [i,0];
+      if(hit)shift=0;
     }
-    if(!visited[i] && pending(i)){
+    if(!hit && pending(i) && len>=65536 && (i>=nextProbe || samples.has(i))){
+      // Multiple inserted gaps can produce an intermediate displacement
+      // that is neither a single alignment step nor the total size delta.
+      const candidates=shift && shift!==delta
+        ? new Set([...shifts,shift+4096,shift-4096,shift+65536,shift-65536]) : shifts;
+      for(const n of candidates){
+        const offset=row.offset+n;
+        if(!n || n===shift || Math.abs(n)>1024**2 || offset<0 || offset+len>size)continue;
+        if(yield [i,n]){
+          // Revisit the gap at the newly discovered displacement once.
+          for(let k=unresolved;k<i;k++)if(pending(k))yield [k,n];
+          shift=n;hit=true;
+          break;
+        }
+      }
+      if(!hit){
+        nextProbe=i+2**Math.min(8,Math.floor(misses/3));
+        misses++;
+      }
+    }
+    if(hit){
       visited[i]=1;
-      yield [i,0];
+      misses=0;unresolved=nextProbe=i+1;
     }
   }
   // A missing hash may be at any other manifest boundary. Only search
@@ -162,7 +173,7 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
     }
     j.refs.clear();
     let index;
-    async function probe(file,rows,stage,size,alternate=false){
+    async function probe(file,rows,stage,size,alternate=false,donorLengths){
       const p=location(g,{file,stage});
       let fd,st;
       try{
@@ -204,13 +215,14 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
             staged+=op.len;skipped+=op.len;
           }
         }
-        const probes=stage?positions(rows,j.downloads,shifts,Number(st.size)):null;
+        const probes=stage && !donorLengths?positions(rows,j.downloads,shifts,Number(st.size)):null;
         let matched=false,k=0;
         while(j.downloads.size){
-          const item=stage?probes.next(matched).value:k<rows.length?[k++,0]:null;
+          const item=probes?probes.next(matched).value:k<rows.length?[k++,0]:null;
           if(!item)break;
           const [i,displacement,missing]=item,row=rows[i];
           const len=stage?row.cb_original:row.op.len;
+          if(donorLengths && !donorLengths.has(len))continue;
           const offset=row.offset+displacement;
           matched=false;
           if(!stage && !j.downloads.has(row.op.sha))continue;
@@ -274,11 +286,28 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
       for(const r of j.layout)if(r.to)affected.add(r.to);
       index=require('./resume').open(resumeDir,g,j,'staging');
       try{
+        // Prefer exact positions. A file with no pending target of its own
+        // can still contain a sibling's misplaced block. Defer these donors
+        // until direct matches are exhausted. Never rescan a sparse tail hit.
+        const donors=[];
         for(const f of j.manifests.newM.files){
           if(!j.downloads.size)break;
           if(!affected.has(f.filename) || !f.chunks.length)continue;
+          if(!f.chunks.some(c=>j.downloads.has(c.sha))){
+            donors.push(f);
+            continue;
+          }
           await gate();
           await probe(f.filename,f.chunks,true,f.size);
+        }
+        if(donors.length && j.downloads.size){
+          const lengths=new Set();
+          for(const op of j.downloads.values())lengths.add(op.len);
+          for(const f of donors){
+            if(!j.downloads.size)break;
+            await gate();
+            await probe(f.filename,f.chunks,true,f.size,false,lengths);
+          }
         }
       }finally{index?.flush();}
     }
@@ -287,12 +316,15 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
   }
   return {staged,local,skipped};
 }
+function validateAudited(g,jobs){
+  for(const j of jobs)for(const [name,st] of j.audited||[]){
+    const p=location(g,{file:name});
+    L.check(fs.existsSync(p) && same(st,L.plainExact(p)),changed,'ARK-3303');
+  }
+}
 function validate(g,jobs){
+  validateAudited(g,jobs);
   for(const j of jobs){
-    for(const [name,st] of j.audited||[]){
-      const p=location(g,{file:name});
-      L.check(fs.existsSync(p) && same(st,L.plainExact(p)),changed,'ARK-3303');
-    }
     const seen=new Set();
     for(const ref of j.refs?.values()||[]){
       if(!ref.st || seen.has(ref.st))continue;
@@ -326,4 +358,4 @@ function read(g,j,op,ref){
     return buf;
   }finally{if(pool?.fd!==fd)fs.closeSync(fd);}
 }
-module.exports={plan,moveAlternatives,inspect,read,validate,close};
+module.exports={plan,moveAlternatives,inspect,read,validate,validateAudited,close};

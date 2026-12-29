@@ -4,6 +4,11 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const L=require('./local'),P=require('./plan');
 const changed='检查期间游戏文件发生变化，请重新检测。';
+function allowRepair(name){
+  L.check(!/\.(ark|arkprofile|arktribe|arktributetribe|sav|bak|mod)$/i.test(name) &&
+    !/^GameUserSettings\.ini$/i.test(path.basename(name)),
+    '文件可能为用户配置，已保留原文件。','ARK-4001');
+}
 function recorded(g) {
   const marker=path.join(g.work,'started.json');
   if(!fs.existsSync(marker))return null;
@@ -104,30 +109,44 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
       }
       return targets.get(hash)===len;
     }
-    const index=!recover && resumeDir ? require('./resume').open(resumeDir,g,j,'sources') : null;
+    const index=resumeDir && (!recover || audit) ? require('./resume').open(resumeDir,g,j,'sources') : null;
     const old=new Map(oldM.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,P.fileForPatch(f)]));
     const repairs=new Map(),stamps=new Map(),selected=recover?(saved?.get(j.d.id) || new Set()):null;
     try{
       for(const raw of newM.files){
         if(raw.flags&64)continue;
         const next=P.fileForPatch(raw),name=next.filename,prev=old.get(name);
-        if(!prev || (selected?!selected.has(name):!audit && !j.suspect?.has(name) && prev.sha_content===next.sha_content && prev.size===next.size))continue;
+        if(!prev)continue;
+        const unchanged=prev.sha_content===next.sha_content && prev.size===next.size;
+        // The journal fixes the original layout and repair selection. A file
+        // outside that selection may have changed since the interrupted audit.
+        // A changed target already belongs to the replay graph and verifyNew.
+        const recheck=recover && audit && unchanged && !selected.has(name);
+        if(recover ? !selected.has(name) && !recheck : unchanged && !audit && !j.suspect?.has(name))continue;
         const file=L.confined(g.root,name);
-        if(recover && !fs.existsSync(file))continue; // recovery.prepare rebuilds a missing destination
+        if(recover && !fs.lstatSync(file,{throwIfNoEntry:false})){
+          // Give a lost retained file no possible source ranges. prepare()
+          // and rebuild() handle it without changing the structural journal.
+          allowRepair(name);
+          repairs.set(name,{size:0,actual:L.sha(''),sources:[],keep:new Set()});
+          result.files++;
+          if(result.names.length<4)result.names.push(path.basename(name));
+          continue;
+        }
         const size=L.installPath(file).size,stamp=L.plainExact(file);
         const progress=n=>step(n,j.d,name);
         await gate();
         // Common case: one sequential digest. Scan per block only if inconsistent.
-        const hit=index?.get(name,stamp);
+        const hit=(!recover || recheck) && index?.get(name,stamp);
         if(hit){
           result.skipped=(result.skipped||0)+size;
           await progress(size);
         }
         const digest=hit ? (hit===true?prev.sha_content:null) :
-          size===prev.size && !selected?await E.digest(file,async n=>{await progress(n);await gate()}):null;
+          size===prev.size && (!recover || recheck)?await E.digest(file,async n=>{await progress(n);await gate()}):null;
         if(digest!==prev.sha_content){
-          L.check(!/\.(ark|arkprofile|arktribe|arktributetribe|sav|bak|mod)$/i.test(name) &&
-            !/^GameUserSettings\.ini$/i.test(path.basename(name)) && !(next.size===0 && size>0),
+          allowRepair(name);
+          L.check(!(next.size===0 && size>0),
             '文件可能为用户配置，已保留原文件。','ARK-4001');
           const proof=hit?decode(hit,prev,next,size):digest && size===next.size && digest===next.sha_content
             ? {size,actual:digest,sources:next.chunks,keep:new Set(next.chunks.map(c=>c.offset))}
@@ -140,7 +159,7 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
           }
         }
         L.check(E.sameChunk(stamp,L.plainExact(file)),changed,'ARK-3303');
-        if(index && !hit)index.set(name,stamp,encode(repairs.get(name),prev,next));
+        if(index && !hit && (!recover || recheck))index.set(name,stamp,encode(repairs.get(name),prev,next));
         stamps.set(name,stamp);
       }
     }finally{index?.flush();}

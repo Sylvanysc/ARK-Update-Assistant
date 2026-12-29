@@ -707,7 +707,11 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       await E.verifyNew(g, jobs, verifyStep);
       finalGuard = await layout.install(tx,g,E.digest,verifyStep,E.checkIdle);
       phase('commit', '校验通过，正在提交安装记录。请保持程序运行。');
-      E.commit(g, jobs, record, { check() { guard.check(); finalGuard?.check(); } });
+      E.commit(g, jobs, record, { check() {
+        guard.check();
+        finalGuard?.check();
+        reuse.validateAudited(g,[...jobs,plan]);
+      } });
       await finalGuard?.close();
       finalGuard = null;
       await guard.close();

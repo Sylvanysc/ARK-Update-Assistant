@@ -201,3 +201,62 @@ test('completed addition can survive loss of the original data after a write int
   await lock.close();
   assert.equal(fs.readFileSync(path.join(g.root,'b'),'utf8'),'ab');
 });
+
+test('staging can lend a displaced block to a different file with no staging data',async t=>{
+  const {j,put,inspect,run}=fixture(t,{a:'abcd',b:'e'},{a:'bcda',b:'z'},true);
+  put('a','zcda');
+  await inspect();
+  assert.equal(j.counts.download,0);
+  assert.equal(j.counts.cache,0);
+  assert.equal(await run(),'');
+});
+for(const [label,gaps,bad] of [
+  ['two shifts',[[0,4096],[8,61440]],[]],
+  ['cumulative shifts',[[0,4096],[8,4096],[22,4096]],[]],
+  ['five damaged samples',[[0,4096]],[0,7,15,24,31]],
+  ['three shifts and scattered damage',[[0,4096],[9,61440],[18,4096]],[2,9,19,31]]
+]){
+  test('staged blocks: '+label+' only reserve and fetch irrecoverable blocks',async t=>{
+    const {g,put}=fixture(t,{},{},true);
+    const n=128*1024,parts=[],blocks=Array.from({length:32},(_,i)=>Buffer.alloc(n,i+1));
+    const chunks=blocks.map((b,i)=>{
+      for(const [start,gap] of gaps)if(start===i)parts.push(Buffer.alloc(gap));
+      parts.push(bad.includes(i)?Buffer.alloc(n):b);
+      return {offset:i*n,sha:L.sha(b),cb_original:n,cb_compressed:n};
+    });
+    const data=Buffer.concat(blocks);
+    const j=E.makeJob(d,{files:[]},{files:[{filename:'z',size:data.length,sha_content:L.sha(data),chunks}]});
+    put('z',Buffer.concat(parts));
+    const jobs=[j],read=fs.readSync;
+    let volume=0;
+    t.mock.method(fs,'readSync',(...args)=>{const bytes=read(...args);volume+=bytes;return bytes;});
+    await E.repairSources(g,jobs,noop,noop);
+    assert(volume<=data.length+((bad.length+gaps.length)*6*n),'re-read matched ranges: '+volume);
+    assert.equal(j.counts.download,bad.length*n);
+    assert.equal(j.counts.cache,bad.length*n);
+    assert.equal((await E.space(g,{jobs,totals:E.summarize(jobs)},false)).needed,256*2**20+data.length+bad.length*n);
+    for(const [hash,ref] of j.refs)assert.equal(L.sha(E.cached(g,j,ref.op)),hash);
+  });
+}
+
+test('recovery uses intact checkpoints, rescans same-size replacements and keeps the original identity',async t=>{
+  const {g,job,jobs}=fixture(t,{a:'abc',b:'def',c:'xyz'},{a:'abc',b:'def',c:'zyx'});
+  const opts={audit:true,resumeDir:path.join(g.apps,'profile')};
+  await E.repairSources(g,jobs,noop,noop,opts);
+  const id=E.identityOf({jobs});
+  fs.writeFileSync(path.join(g.work,'started.json'),id);
+  fs.writeFileSync(path.join(g.root,'b'),'d!f');
+  const resumed=job();
+  const stats=await E.repairSources(g,[resumed],noop,noop,{...opts,recover:true});
+  assert.equal(stats.skipped,3);
+  assert.equal(E.identityOf({jobs:[resumed]}),id);
+  assert.equal(resumed.counts.download,1);
+  assert.equal(resumed.counts.grow,0);
+  assert.deepEqual([...resumed.downloads.keys()],[L.sha('e')]);
+});
+test('recovery keeps protected configuration out of missing-file rebuilds',async t=>{
+  const {g,jobs}=fixture(t,{'GameUserSettings.ini':'cfg',b:'b'},{'GameUserSettings.ini':'cfg',b:'c'});
+  fs.writeFileSync(path.join(g.work,'started.json'),E.identityOf({jobs}));
+  fs.unlinkSync(path.join(g.root,'GameUserSettings.ini'));
+  await assert.rejects(E.repairSources(g,jobs,noop,noop,{recover:true,audit:true}),{code:'ARK-4001'});
+});

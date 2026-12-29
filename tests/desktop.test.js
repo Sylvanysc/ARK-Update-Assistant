@@ -990,3 +990,65 @@ test('fault: corruption recurs during cache repair, stop without a write or retr
   assert(!fs.existsSync(path.join(work,'started.json')));
   assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
 });
+
+for(const [flag,damage] of [[54,'BAD'],[566,'C'],[566,null]]) {
+  test('resume checks previously intact DLC after interrupted commit: '+(damage??'missing'),async t=>{
+    const {root,file,s,run,work,runtime,sent}=missingState(t,flag);
+    fs.unlinkSync(path.join(root,'dlc.bin'));
+    t.mock.method(E,'commit',E.commit).mock.mockImplementationOnce(()=>{throw Error('interruption');});
+    await run('scan');await run('start');await run('confirm-skip');
+    assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'10');
+    assert(fs.existsSync(path.join(work,'started.json')));
+    const other=path.join(root,'unknown.bin');
+    if(damage===null)fs.unlinkSync(other);else fs.writeFileSync(other,damage);
+    runtime.active=runtime.steam=true;
+    await run('scan');assert.equal(s.phase,'ready',s.message);
+    await run('start');await run('confirm-skip');
+    assert.equal(s.phase,'finished',s.message);
+    assert.equal(fs.readFileSync(other,'utf8'),'CCC');
+    assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');
+    assert.deepEqual(sent.sort(),[2399831,2849450,9999999]);
+  });
+}
+for(const mixed of [true,false])test('unchanged DLC modified after final hash check prevents commit, mixed='+mixed,async t=>{
+  const {root,file,run,work}=missingState(t,566);
+  if(mixed)fs.unlinkSync(path.join(root,'dlc.bin'));
+  const verify=E.verifyNew;
+  t.mock.method(E,'verifyNew',async(...args)=>{
+    await verify(...args);
+    fs.writeFileSync(path.join(root,'unknown.bin'),'BAD');
+  });
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(E.verifyNew.mock.callCount(),1);
+  assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'10');
+  assert(fs.existsSync(path.join(work,'started.json')));
+});
+
+test('a second interruption keeps the same recovery plan and reuses a newly repaired DLC chunk',async t=>{
+  const {root,file,s,run,work,runtime,sent}=missingState(t,54);
+  const marker=path.join(work,'started.json'),other=path.join(root,'unknown.bin');
+  fs.unlinkSync(path.join(root,'dlc.bin'));
+  const stop=()=>{throw Error('before commit');};
+  const commit=E.commit;
+  let failures=2;
+  t.mock.method(E,'commit',(...args)=>failures-- > 0 ? stop() : commit(...args));
+  async function attempt(){
+    runtime.active=runtime.steam=true;
+    await run('scan');assert.equal(s.phase,'ready',s.message);
+    await run('start');assert.equal(s.phase,'review',s.message);
+    await run('confirm-skip');
+  }
+  await attempt();
+  const original=fs.readFileSync(marker,'utf8');
+  fs.unlinkSync(other);
+  await attempt();
+  assert.equal(fs.readFileSync(marker,'utf8'),original);
+  assert.equal(fs.readFileSync(other,'utf8'),'CCC');
+  fs.writeFileSync(other,'BAD');
+  await attempt();
+  assert.equal(s.phase,'finished',s.message);
+  assert.equal(fs.readFileSync(other,'utf8'),'CCC');
+  assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');
+  assert.equal(sent.length,3);
+  assert(!fs.existsSync(marker));
+});
