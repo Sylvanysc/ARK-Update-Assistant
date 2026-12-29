@@ -972,7 +972,7 @@ function cleanup(g, jobs) {
     if (fs.existsSync(backup) && fs.existsSync(p) && fileHash(p) === fileHash(backup)) fs.unlinkSync(p);
   } catch { failed = true; }
   for (const j of jobs)
-    for (const o of j.downloads.values()) try {
+    for (const ops of [j.downloads.values(),j.written||[]]) for(const o of ops) try {
       const p = cacheFile(g, j, o);
       if (fs.existsSync(p)) {
         plain(p);

@@ -99,6 +99,7 @@ function* positions(rows,downloads,shifts,size){
   const end=rows.at(-1),delta=size-end.offset-end.cb_original;
   let last=rows.length-1;
   while(last>first && !pending(last))last--;
+  const stride=Math.max(1,Math.min(256,Math.ceil((last-first+1)/16)));
   const samples=new Set([first,(first+last)>>>1,last,first+((last-first)>>>2),last-((last-first)>>>2)]);
   // Probe near each break, then back off on long corrupt or empty runs.
   // Keep the distributed anchors for surviving islands in large sparse files.
@@ -128,7 +129,9 @@ function* positions(rows,downloads,shifts,size){
         }
       }
       if(!hit){
-        nextProbe=i+2**Math.min(8,Math.floor(misses/3));
+        // Keep at least a couple of independent probes per gap between
+        // anchors. Otherwise a damaged anchor can hide a whole surviving run.
+        nextProbe=i+Math.min(stride,2**Math.min(8,Math.floor(misses/3)));
         misses++;
       }
     }
@@ -316,6 +319,54 @@ async function inspect(g,jobs,gate,onProbe,resumeDir){
   }
   return {staged,local,skipped};
 }
+// After an interrupted write the target itself can outlive the cache.
+// Never lend these bytes to a different offset. Every consumer of a hash
+// must already be complete, and the writer rechecks it under guard.
+async function alreadyWritten(g,jobs,gate,resumeDir){
+  const E=require('./engine');
+  for(const j of jobs){
+    if(!j.downloads.size)continue;
+    const candidates=new Set(),stamps=new Map();
+    stamps.index=require('./resume').open(resumeDir,g,j,'chunks');
+    let count=0;
+    try{
+      for(const op of j.downloads.values()){
+        if(!E.cacheHit(g,j,op,stamps))candidates.add(op.sha);
+        stamps.clear();
+        if(++count%32===0){await new Promise(resolve=>setImmediate(resolve));await gate();}
+      }
+    }finally{stamps.index?.flush();}
+    for(const row of j.layout||[])if(row.kind==='added' && !row.complete)
+      for(const op of row.ops)candidates.delete(op.sha);
+    if(!candidates.size)continue;
+    const verified=new Set();
+    for(const f of j.plan.files){
+      if(!candidates.size)break;
+      let fd;
+      try{
+        for(const op of f.ops){
+          if(op.type!=='download' || !candidates.has(op.sha))continue;
+          if(fd===undefined){
+            const file=L.confined(g.root,f.filename);
+            if(fs.existsSync(file)){
+              L.installPath(file);
+              fd=fs.openSync(file,'r');
+            }else fd=null;
+          }
+          const buf=fd===null?null:block(fd,op.offset,op.len);
+          if(buf && L.sha(buf)===op.sha)verified.add(op.sha);
+          else candidates.delete(op.sha);
+          if(++count%16===0){await new Promise(resolve=>setImmediate(resolve));await gate();}
+        }
+      }finally{if(fd!=null)fs.closeSync(fd);}
+    }
+    for(const hash of verified)if(candidates.has(hash)){
+      (j.written??=[]).push(j.downloads.get(hash));
+      j.downloads.delete(hash);
+    }
+    account(j);
+  }
+}
 function validateAudited(g,jobs){
   for(const j of jobs)for(const [name,st] of j.audited||[]){
     const p=location(g,{file:name});
@@ -358,4 +409,4 @@ function read(g,j,op,ref){
     return buf;
   }finally{if(pool?.fd!==fd)fs.closeSync(fd);}
 }
-module.exports={plan,moveAlternatives,inspect,read,validate,validateAudited,close};
+module.exports={plan,moveAlternatives,inspect,read,alreadyWritten,validate,validateAudited,close};

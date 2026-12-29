@@ -122,9 +122,16 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
         // outside that selection may have changed since the interrupted audit.
         // A changed target already belongs to the replay graph and verifyNew.
         const recheck=recover && audit && unchanged && !selected.has(name);
-        if(recover ? !selected.has(name) && !recheck : unchanged && !audit && !j.suspect?.has(name))continue;
+        if(unchanged && !audit && !(recover?selected.has(name):j.suspect?.has(name)))continue;
         const file=L.confined(g.root,name);
-        if(recover && !fs.lstatSync(file,{throwIfNoEntry:false})){
+        const current=recover && fs.lstatSync(file,{throwIfNoEntry:false});
+        // Normal replay already checks each destination block. Rebuild its
+        // source map only for an unexpected short length, never for an
+        // unrelated oversized replacement. Missing files use prepare().
+        if(recover && !selected.has(name) && !recheck &&
+          (!current || current.size===prev.size || current.size===next.size ||
+           current.size>Math.max(prev.size,next.size)))continue;
+        if(recover && !current){
           // Give a lost retained file no possible source ranges. prepare()
           // and rebuild() handle it without changing the structural journal.
           allowRepair(name);

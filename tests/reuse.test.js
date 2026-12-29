@@ -213,6 +213,7 @@ test('staging can lend a displaced block to a different file with no staging dat
 for(const [label,gaps,bad] of [
   ['two shifts',[[0,4096],[8,61440]],[]],
   ['cumulative shifts',[[0,4096],[8,4096],[22,4096]],[]],
+  ['long damaged prefix and damaged last block',[[0,4096]],[...Array.from({length:25},(_,i)=>i),31]],
   ['five damaged samples',[[0,4096]],[0,7,15,24,31]],
   ['three shifts and scattered damage',[[0,4096],[9,61440],[18,4096]],[2,9,19,31]]
 ]){
@@ -259,4 +260,49 @@ test('recovery keeps protected configuration out of missing-file rebuilds',async
   fs.writeFileSync(path.join(g.work,'started.json'),E.identityOf({jobs}));
   fs.unlinkSync(path.join(g.root,'GameUserSettings.ini'));
   await assert.rejects(E.repairSources(g,jobs,noop,noop,{recover:true,audit:true}),{code:'ARK-4001'});
+});
+
+for(const [label,first,second,extra,net] of [
+  ['both complete','xy','yx',false,''],
+  ['first incomplete','?y','yx',false,'x'],
+  ['second incomplete','xy','y?',false,'x'],
+  ['both incomplete','?y','y?',false,'x'],
+  ['pending addition also needs x','xy','yx',true,'x']
+]){
+  test('cache loss on resume, duplicate destinations: '+label,async t=>{
+    const next={a:'xy',b:'yx'};
+    if(extra)next.other='x';
+    const {g,jobs,j}=fixture(t,{a:'ab',b:'cd'},next);
+    fs.writeFileSync(path.join(g.root,'a'),first);
+    fs.writeFileSync(path.join(g.root,'b'),second);
+    await require('../src/reuse').alreadyWritten(g,jobs,noop);
+    assert.equal(j.counts.download,net.length);
+    assert.equal(j.counts.cache,net.length);
+    const calls=[];
+    await E.prefetch(g,jobs,async(_,hash)=>{
+      assert.equal(hash,L.sha('x'));
+      calls.push('x');
+      return Buffer.from('x');
+    },noop,noop);
+    assert.equal(calls.join(''),net);
+    const tx=await T.prepare(g,jobs,'duplicate',false,E.digest,noop,noop);
+    await T.stage(tx,g,E.cached,E.digest,noop);
+    await E.writeJob(g,j,()=>assert.fail('late network request'),noop,true);
+    await E.verifyNew(g,jobs,noop);
+    const lock=await T.install(tx,g,E.digest,noop,noop);
+    try{
+      for(const [name,value] of Object.entries(next))
+        assert.equal(fs.readFileSync(path.join(g.root,name),'utf8'),value);
+    }finally{await lock?.close();}
+  });
+}
+test('target changed after cache-loss planning cannot complete with unverified bytes',async t=>{
+  const {g,jobs,j}=fixture(t,{a:'ab'},{a:'xy'});
+  const file=path.join(g.root,'a');
+  fs.writeFileSync(file,'xy');
+  await require('../src/reuse').alreadyWritten(g,jobs,noop);
+  assert.equal(j.counts.download,0);
+  fs.writeFileSync(file,'x?');
+  await assert.rejects(E.writeJob(g,j,async()=>Buffer.from('!'),noop,true));
+  await assert.rejects(E.verifyNew(g,jobs,noop),{code:'ARK-4001'});
 });

@@ -366,7 +366,11 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       if(!recover)s.reuseScan=info;
     }});
     delete s.reuseScan;
-    if(recover)await layout.resumeAdditions(g,plan,ctx?gate:async()=>{});
+    if(recover){
+      const resumeGate=ctx?gate:async()=>{};
+      await layout.resumeAdditions(g,plan,resumeGate);
+      await reuse.alreadyWritten(g,plan.jobs,resumeGate,profile.resumeDir);
+    }
     if(s.repair.staged)s.reusedStage=s.repair.staged;
     if(s.repair.skipped)log('已复用未变化文件的校验记录。');
     if(!recover)s.done.old=0;

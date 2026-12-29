@@ -69,7 +69,7 @@ function releaseChecker(profile,version,read=()=>request(profile,true)){
       if(row?.draft || row?.prerelease || typeof tag!=='string' ||
         !/^v(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/.test(tag))
         throw Error('Invalid release');
-      const parts=version.split('.').map(Number);
+      const parts=version.split('-')[0].split('.').map(Number);
       const delta=tag.slice(1).split('.').map((x,i)=>Number(x)-parts[i]).find(n=>n!==0);
       state.latest=tag.slice(1);
       state.status=delta>0?'new':'current';

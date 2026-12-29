@@ -1052,3 +1052,47 @@ test('a second interruption keeps the same recovery plan and reuses a newly repa
   assert.equal(sent.length,3);
   assert(!fs.existsSync(marker));
 });
+
+for(const fault of ['lost-cache','bad-cache','truncated-target','no-space','offline-both']){
+  test('interrupted patch with '+fault+' preserves valid writes and only fetches missing blocks',async t=>{
+    const {s,run,root,work,file,runtime,sent}=fixture(t);
+    const target=path.join(root,main),marker=path.join(work,'started.json');
+    const cache=path.join(work,'2399831',L.sha('XYZ')+'.chunk');
+    const execute=async()=>{
+      await run('scan');
+      if(s.phase==='ready')await run('start');
+      if(s.phase==='review')await run('confirm-skip');
+    };
+    t.mock.method(E,'commit',E.commit).mock.mockImplementationOnce(()=>{throw Error('simulated interruption');});
+    await execute();
+    assert.equal(fs.readFileSync(target,'utf8'),'XYZ');
+    assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'10');
+    assert(fs.existsSync(marker));
+    if(fault==='bad-cache')fs.writeFileSync(cache,'BAD');
+    if(fault==='lost-cache'||fault==='offline-both')fs.unlinkSync(cache);
+    if(fault==='offline-both')fs.writeFileSync(target,'BAD');
+    if(fault==='truncated-target')fs.writeFileSync(target,'X');
+    if(fault==='no-space'){
+      const stat=fs.statfsSync;
+      const disk=t.mock.method(fs,'statfsSync',(p,...args)=>p===root?{bavail:0,bsize:4096}:stat(p,...args));
+      await execute();
+      assert.equal(s.diagnostic?.code,'ARK-2001');
+      assert(fs.existsSync(marker));
+      assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'10');
+      disk.mock.restore();
+    }
+    await execute();
+    if(fault==='offline-both'){
+      assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'10');
+      assert(fs.existsSync(marker));
+      runtime.steam=runtime.active=true;
+      await execute();
+    }
+    assert.equal(s.phase,'finished',s.message);
+    assert.equal(fs.readFileSync(target,'utf8'),'XYZ');
+    assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+    assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');
+    assert.equal(sent.length,fault==='offline-both'?3:2);
+    assert(!fs.existsSync(marker));
+  });
+}

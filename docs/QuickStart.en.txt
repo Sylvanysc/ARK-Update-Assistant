@@ -1,4 +1,6 @@
-ARK Update Assistant · Windows x64 · v0.9.4
+ARK Update Assistant · Windows x64 · v0.9.4-local.1
+
+Local test build. During recovery the assistant checks completed target chunks if their cache is damaged or missing. It also tries to salvage truncated files. An online download may still be required if both copies are damaged. Keep both Steam staging and the assistant cache.
 
 Changes in v0.9.4
 

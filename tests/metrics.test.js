@@ -75,3 +75,9 @@ test('only a fixed public GitHub GET is made and no credentials are attached',as
  assert.equal(get.mock.calls.length,1);
  assert.equal(c.state.total,12);
 });
+
+test('a local revision detects the next patch release',async()=>{
+ const c=require('../src/metrics').releaseChecker(null,'0.9.4-local.1',async()=>({tag_name:'v0.9.5'}));
+ await c.refresh();
+ assert.equal(c.state.status,'new');
+});
