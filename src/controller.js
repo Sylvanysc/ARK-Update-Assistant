@@ -173,10 +173,22 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       s.busy = wasBusy;
     }
   }
-  function waitForConfirmation() {
+  // Keep anomalous installs and retries on the full pre-review path.
+  // A clean estimate authorizes no writes or requests. Reconcile after
+  // consent and ask again if the repair exceeds the approved budget.
+  function quickReview(){
+    return [4,6,516,518].includes(g.flags) && (g.emptyTransfer ||
+      (g.flags===4 && g.downloadedBytes===null && !g.stagedBytes && !g.pending)) &&
+      !g.partial && !g.interrupted && !g.missingExe && !g.reconcile &&
+      !plan.audit?.length && !fs.existsSync(path.join(g.work,'started.json')) &&
+      plan.jobs.every(j=>!j.localSource && !j.d.marker && !j.suspect?.size &&
+        !j.restored?.length && !j.rebuilt && !j.refs?.size && !j.audited &&
+        !j.layout.some(r=>r.kind!=='added'));
+  }
+  function waitForConfirmation(revised=false) {
     s.qr = null;
-    s.backup = { folder: s.backup.folder, status: 'idle' };
-    phase('review', s.mode==='client'?'请确认备份选择。下载完成后将正常退出 Steam，再写入游戏。':'授权成功。请选择是否备份存档，然后确认更新。');
+    if(!revised)s.backup = { folder: s.backup.folder, status: 'idle' };
+    phase('review', revised?'核对时发现额外修复需求，请确认新的下载量和空间预留。':s.mode==='client'?'请确认备份选择。下载完成后将正常退出 Steam，再写入游戏。':'授权成功。请选择是否备份存档，然后确认更新。');
     return new Promise((resolve, reject) => {
       const timer = setInterval(() => {
         if (['copying', 'choosing'].includes(s.backup.status)) return;
@@ -340,7 +352,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     const missing=plan.jobs.reduce((n,j)=>n+(j.restored?.length||0),0);
     if(missing)s.reconcile={missing};
   }
-  async function inspectSources(recover=false){
+  async function inspectSources(recover=false,reviewed){
     const reserve=plan.totals.reserve-E.summarize(plan.jobs).reserve;
     if(!recover){
       phase('old','正在检查本次补丁涉及的文件，复用已更新的数据块。');
@@ -362,7 +374,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           if(s.trace.length>80)s.trace.shift();
         }
       }
-    },{audit,recover,resumeDir:profile.resumeDir,onProbe:info=>{
+    },{audit,recover,reviewed,resumeDir:profile.resumeDir,onProbe:info=>{
       if(!recover)s.reuseScan=info;
     }});
     delete s.reuseScan;
@@ -481,8 +493,9 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     let guard, finalGuard, scratchFile;
     ctx = { cancel: false, paused: false, pauseEpoch:0, get language() { return s.language; } };
     try {
-      let txInfo;
-      if(viaSteam && !s.recovery){
+      let txInfo,quick=viaSteam && !s.recovery && s.prep.space && !s.totals.cached &&
+        s.steam.active && quickReview();
+      if(viaSteam && !s.recovery && !quick){
         await inspectSources();
         if(!await showPlan())return;
         desktop.snapshot(g,plan);
@@ -550,7 +563,8 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           plan=found.plan;
           reportMissing();
           const resuming=fs.existsSync(path.join(g.work,'started.json'));
-          if(resuming || g.emptyTransfer || g.partial || !(g.flags&16) || plan.jobs.some(j=>j.refs?.size))
+          quick=!resuming && quickReview() && plan.totals.reserve<=g.free;
+          if(!quick && (resuming || g.emptyTransfer || g.partial || !(g.flags&16) || plan.jobs.some(j=>j.refs?.size)))
             await inspectSources(resuming);
           s.localSource=plan.jobs.some(job=>job.localSource);
           if(s.localSource)log('旧版清单取自 Steam 本机缓存，目标清单已在线核对。');
@@ -558,13 +572,35 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           s.prep.manifests=true;
           const disk=fs.statfsSync(g.root);
           g.free=s.install.free=disk.bavail*disk.bsize;
-          if (!await showPlan()) return;
+          if(quick){
+            await showPlan(true);
+            if(!s.prep.space || s.totals.cached){quick=false;await inspectSources();}
+          }
+          if(!quick && !await showPlan())return;
           txInfo=transaction();
         }
       }
+      // Preserve the review boundary without reading the file contents.
+      const reviewed=quick?new Map():null;
+      if(reviewed)for(const j of plan.jobs)for(const f of j.plan.files){
+        reviewed.set(f.filename,L.plainExact(L.confined(g.root,f.filename)));
+      }
+      await waitForConfirmation();
+      if(quick && !ctx.cancel){
+        await gate();
+        if(viaSteam)desktop.snapshot(g,plan);else E.checkIdle(g);
+        const {download,needed,cache}=s.totals;
+        check(!fs.existsSync(txInfo.marker),'上次计划与当前版本不一致，请用 Steam 修复','ARK-2002');
+        await inspectSources(false,reviewed);
+        reviewed.clear();
+        if(!await showPlan())return;
+        check(!s.recovery,'上次计划与当前版本不一致，请用 Steam 修复','ARK-2002');
+        txInfo=transaction();
+        if(s.totals.download>download || s.totals.needed>needed || s.totals.cache>cache)
+          await waitForConfirmation(true);
+      }
       const {jobs}=plan;
       const {record,marker,identity}=txInfo;
-      await waitForConfirmation();
       if (ctx.cancel) {
         if (direct) {
           plan=null;
@@ -708,7 +744,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       scratchFile?.close();
       phase('verify', '正在逐文件核对新版本哈希，请保持程序运行。');
       const verifyStep = counter('verify');
-      await E.verifyNew(g, jobs, verifyStep);
+      await E.verifyNew(g, jobs, verifyStep, profile.resumeDir);
       finalGuard = await layout.install(tx,g,E.digest,verifyStep,E.checkIdle);
       phase('commit', '校验通过，正在提交安装记录。请保持程序运行。');
       E.commit(g, jobs, record, { check() {
@@ -742,6 +778,10 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
         log(s.alert);
       }
       require('./resume').clear(profile.resumeDir,g,jobs);
+      for(const j of jobs){
+        j.verifiedInstall?.flush();
+        delete j.verifiedInstall;
+      }
       phase('finished', '全部变更文件已校验，可重新打开 Steam。');
       const after = health.disk(g.root)?.free;
       if (after != null) {

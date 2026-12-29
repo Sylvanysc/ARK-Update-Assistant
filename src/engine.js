@@ -844,15 +844,20 @@ async function writeJob(g, j, fetch, step, recover, guard, shared, remaining = d
     }
   }
 }
-async function verifyNew(g, jobs, step) {
-  for (const j of jobs)
+async function verifyNew(g, jobs, step, resumeDir) {
+  for (const j of jobs) {
+    const index=resumeDir && j.plan.files.length ? require('./resume').installed(resumeDir,g,j,true):null;
     for (const f of j.plan.files) {
       const p = confined(g.root, f.filename);
+      const before=index && plainExact(p);
       check(
         installPath(p).size === f.size && (await digest(p, (n) => step(n, j.d, f.filename))) === f.expected,
         '新版本校验失败，未提交安装记录','ARK-4001',
       );
+      if(index && sameChunk(before,plainExact(p)))index.set(f.filename,before,f.expected);
     }
+    j.verifiedInstall=index;
+  }
 }
 function buildRecord(g, jobs) {
   let t = g.text;

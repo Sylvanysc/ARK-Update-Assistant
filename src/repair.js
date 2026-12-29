@@ -93,7 +93,7 @@ async function scan(file,old,next,size,gate,progress,wanted){
   L.check(start===size,changed,'ARK-3303');
   return {sources,keep,size,displaced,actual:stream.digest('hex')};
 }
-async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeDir,onProbe}={}){
+async function repairSources(g,jobs,gate,step,{audit=false,recover=false,reviewed,resumeDir,onProbe}={}){
   const E=require('./engine'),saved=recover?recorded(g):null;
   const result={files:0,ready:0,reused:0,names:[]};
   for(const j of jobs){
@@ -110,6 +110,8 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
       return targets.get(hash)===len;
     }
     const index=resumeDir && (!recover || audit) ? require('./resume').open(resumeDir,g,j,'sources') : null;
+    const installed=!recover && !audit && !g.reconcile && !g.partial && !g.interrupted &&
+      !j.suspect?.size && !j.restored?.length && require('./resume').installed(resumeDir,g,j);
     const old=new Map(oldM.files.filter(f=>!(f.flags&64)).map(f=>[f.filename,P.fileForPatch(f)]));
     const repairs=new Map(),stamps=new Map(),selected=recover?(saved?.get(j.d.id) || new Set()):null;
     try{
@@ -141,10 +143,14 @@ async function repairSources(g,jobs,gate,step,{audit=false,recover=false,resumeD
           continue;
         }
         const size=L.installPath(file).size,stamp=L.plainExact(file);
+        if(reviewed?.has(name) && !E.sameChunk(reviewed.get(name),stamp))
+          throw Object.assign(Error('原文件校验失败，请使用 Steam 验证游戏完整性'),
+            {code:'ARK-4001',failedFile:path.basename(name)});
         const progress=n=>step(n,j.d,name);
         await gate();
         // Common case: one sequential digest. Scan per block only if inconsistent.
-        const hit=(!recover || recheck) && index?.get(name,stamp);
+        const hit=(!recover || recheck) && (index?.get(name,stamp) ||
+          (installed && size===prev.size && installed.get(name,stamp)===prev.sha_content));
         if(hit){
           result.skipped=(result.skipped||0)+size;
           await progress(size);

@@ -1,6 +1,10 @@
-ARK Update Assistant · Windows x64 · v0.9.4-local.1
+ARK Update Assistant · Windows x64 · v0.9.5
 
-Local test build. During recovery the assistant checks completed target chunks if their cache is damaged or missing. It also tries to salvage truncated files. An online download may still be required if both copies are damaged. Keep both Steam staging and the assistant cache.
+Changes in v0.9.5
+
+Review sooner. Routine installs with matching file sizes can reach the backup choice before reading large archives. The first run still checks affected files before downloading. Later patches can reuse verified results when the manifest, file identity and timestamps match. Extra downloads or disk space require renewed consent.
+Fewer Steam commands. When the first chunk arrives quickly and memory permits, the assistant groups more requests per command. Slow or missing deliveries reduce the batch size. Verified caches are retained. Throughput depends on Steam, your connection and your drive.
+Recover completed writes. If the cache is missing or damaged, the assistant checks chunks already written to the target and salvages usable data from truncated files. Missing, locked or partially staged installations still go through preflight checks. If both copies are damaged, reconnect to fetch missing chunks.
 
 Changes in v0.9.4
 

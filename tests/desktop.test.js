@@ -1096,3 +1096,98 @@ for(const fault of ['lost-cache','bad-cache','truncated-target','no-space','offl
     assert(!fs.existsSync(marker));
   });
 }
+test('095 clean review needs no source reads, cancel costs no scan and hidden damage still heals',async t=>{
+  const {s,run,root,sent}=fixture(t);
+  const digest=t.mock.method(E,'digest');
+  await run('scan');await run('start');
+  assert.equal(s.phase,'review');assert.equal(digest.mock.callCount(),0);
+  await run('cancel');assert.equal(digest.mock.callCount(),0);
+  fs.writeFileSync(path.join(root,main),'XYZ');
+  fs.writeFileSync(path.join(root,'dlc.bin'),'BAD');
+  await run('start');await run('confirm-skip');
+  assert.equal(s.phase,'finished',s.message);
+  assert.deepEqual(sent,[2849450]);assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+});
+test('095 interrupted or short source is inspected before review',async t=>{
+  const {s,run,root,sent}=fixture(t);
+  fs.writeFileSync(path.join(root,main),'X');
+  await run('scan');await run('start');
+  assert.equal(s.phase,'review');assert.equal(s.repair.files,1);assert.deepEqual(sent,[]);
+});
+test('095 low latency transfer batches normal blocks, keeps one probe and one command at a time',async t=>{
+  const {get,content}=fixture(t),g=get(),d=g.depots[0],downloads=new Map(),data=new Map(),sizes=[];
+  const len=65536;
+  for(let i=1;i<=55;i++){
+    const b=Buffer.alloc(len,i),sha=L.sha(b);
+    downloads.set(sha,{sha,file:'game',len,compressed:len});data.set(sha,b);
+  }
+  t.mock.method(E,'transferCapacity',()=>36);
+  let busy=false,now=0;
+  await downloader(g,[{downloads,d}],()=>{},async()=>{},n=>assert(n<=36),{
+    now:()=>now,sleep:async ms=>{now+=ms},authenticate:async()=>{},send:async(_,args)=>{
+      assert(!busy);busy=true;
+      const batch=args.slice(7).filter((_,i)=>i%4===0);sizes.push(batch.length);
+      for(const hash of batch){
+        fs.writeFileSync(path.join(content,L.APP+'_'+d.id+'_'+hash+'.chunk'),data.get(hash));
+        data.delete(hash);
+      }
+      now+=14;busy=false;
+    }
+  });
+  assert.equal(sizes[0],1);assert(Math.max(...sizes)>=18);assert.equal(data.size,0);
+});
+for(const change of ['none','same-size','different-manifest','tampered-index','audit']){
+  test('095 authenticated receipt across builds: '+change,async t=>{
+    const {get,s,run,root,store}=fixture(t);
+    await run('scan');await run('start');await run('confirm-skip');
+    assert.equal(s.phase,'finished',s.message);
+    const g=get(),resumeDir=profile(g.steam).resumeDir;
+    const old=JSON.parse(fs.readFileSync(path.join(store,'2399831_200.manifest')));
+    const next=JSON.parse(fs.readFileSync(path.join(store,'2399831_100.manifest')));
+    if(change==='different-manifest')old.gid_manifest='300';
+    if(change==='same-size')fs.writeFileSync(path.join(root,main),'BAD');
+    if(change==='tampered-index'){
+      const dir=path.join(resumeDir,'resume-v1');
+      for(const name of fs.readdirSync(dir))if(name.endsWith('.json'))fs.appendFileSync(path.join(dir,name),'!');
+    }
+    const j=E.makeJob({id:2399831,old:old.gid_manifest,target:'100'},old,next);
+    const spy=t.mock.method(E,'digest');
+    const results=await E.repairSources(g,[j],()=>{},()=>{},{resumeDir,audit:change==='audit'});
+    assert.equal(spy.mock.callCount(),change==='none'?0:1);
+    assert.equal(results.skipped||0,change==='none'?3:0);
+    assert.equal(results.files,change==='same-size'?1:0);
+  });
+}
+test('095 increased repair budget requires fresh consent before first request',async t=>{
+  const {s,run,root,store,file,text,sent,action}=fixture(t);
+  for(const id of [100,200]){
+    const p=path.join(store,'2399831_'+id+'.manifest'),m=JSON.parse(fs.readFileSync(p)),f=m.files[0];
+    f.size=6;f.sha_content=L.sha((id===100?'AAA':'XYZ')+'ZZZ');
+    f.chunks.push({offset:3,sha:L.sha('ZZZ'),cb_original:3,cb_compressed:3});
+    fs.writeFileSync(p,JSON.stringify(m));
+  }
+  fs.writeFileSync(file,text.replace('"size" "3"','"size" "6"').replace('"SizeOnDisk" "9"','"SizeOnDisk" "12"'));
+  fs.writeFileSync(path.join(root,main),'AAABAD');
+  await run('scan');await run('start');
+  assert.equal(s.totals.download,6);
+  action('confirm-skip');
+  for(let i=0;i<200 && s.totals.download===6;i++)await new Promise(r=>setTimeout(r,10));
+  assert.equal(s.phase,'review',s.message);assert.equal(s.totals.download,9);
+  assert.deepEqual(sent,[]);await run('cancel');assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAABAD');
+});
+test('095 transient sharing violation during parallel collection and one lost block',async t=>{
+  t.mock.method(E,'transferCapacity',()=>36);
+  const f=networkFaults(t,53,65536),busy=f.file(f.keys[2]),lost=f.keys[5];
+  const read=fs.promises.readFile;
+  let blocked=false;
+  t.mock.method(fs.promises,'readFile',async(p,...args)=>{
+    if(p===busy && !blocked){blocked=true;throw Object.assign(Error('in use'),{code:'EBUSY'});}
+    return read(p,...args);
+  });
+  await f.run({send:batch=>{
+    for(const hash of batch)if(hash!==lost || f.attempts.get(hash)>1)f.deliver(hash);
+    f.advance(14);
+  }});
+  assert(blocked);
+  for(const sha of f.keys)assert.equal(f.attempts.get(sha),sha===lost?2:1);
+});

@@ -375,7 +375,7 @@ async function transfer(g,jobs,step,waitForResume,show,options,receipts){
         if(row.bad && E.sameChunk(row.bad.st,st))return false;
         row.bad=null;
         if(st.size!==BigInt(op.len))return badResult(row,st);
-        data=fs.readFileSync(file);
+        data=fast && op.len>=65536 ? await fs.promises.readFile(file):fs.readFileSync(file);
       }catch(e){if(['EBUSY','EACCES','EPERM','ENOENT'].includes(e.code))return false;throw e;}
       if(data.length!==op.len || L.sha(data)!==op.sha)return badResult(row,st);
       // Keep the first probe synchronous. Later disk flushes overlap Steam
@@ -391,7 +391,7 @@ async function transfer(g,jobs,step,waitForResume,show,options,receipts){
     // prevents unbounded requests if a whole route goes silent.
     // Steam controls the transport. Keep its queue fed without spawning
     // parallel Steam processes or issuing a large backlog on a slow route.
-    let batchLimit=9,dispatchCost=0;
+    let batchLimit=9,dispatchCost=0,fast=false;
     let probed=false,window=18,delivered=0,poll=12,arrivals=0,largest=0;
     const retry=[];
     let noDelivery=0,lastClientCheck=-Infinity;
@@ -441,16 +441,18 @@ async function transfer(g,jobs,step,waitForResume,show,options,receipts){
           lastClientCheck=now();
         }
         if(stalled || slow){
-          window=9;batchLimit=9;dispatchCost=0;delivered=0;
+          window=9;batchLimit=9;dispatchCost=0;delivered=0;fast=false;
         }else if(delivered>=window && window<maxOutstanding){
           window+=9;delivered=0;
         }else if(completed && arrivals===1 && window===18 && !tail && !retrying.size &&
             largest>=65536 && largest<=1024**2 && E.transferCapacity(largest,0)>=27 &&
             rows[0].attempts===1 && now()-rows[0].sent<2000){
-          // Keep the fast path staggered. Amortize expensive launches only
-          // when command forwarding itself limits delivery.
+          // Combine the first two batches on responsive routes, then refill
+          // in smaller steps while overlapping up to four disk reads.
+          fast=now()-rows[0].sent<500 && dispatchCost<60;
           window=27;
           if(dispatchCost>=90)batchLimit=27;
+          else if(fast)batchLimit=18;
         }
         if(completed||stalled){poll=12;show(active.size);}
         // Keep collecting while steam.exe forwards a batch and exits. Never
@@ -530,13 +532,13 @@ async function transfer(g,jobs,step,waitForResume,show,options,receipts){
           const sent=Promise.resolve().then(()=>send(g,args)).then(()=>{
             const cost=now()-start;
             dispatchCost=dispatchCost?0.6*dispatchCost+0.4*cost:cost;
-            if(dispatchCost>=90 && !stalled && !slow)batchLimit=Math.min(36,batchLimit+9);
+            if(dispatchCost>=90 && !stalled && !slow){fast=false;batchLimit=Math.min(36,batchLimit+9);}
             else if(dispatchCost<60)batchLimit=Math.max(9,batchLimit-9);
           },err=>{
             if(err.code!=='ARK-3304')throw err;
             // A timed-out command may still have handed off some requests.
             // Poll those files before reissuing only the missing ones.
-            window=batchLimit=9;dispatchCost=delivered=0;
+            window=batchLimit=9;dispatchCost=delivered=0;fast=false;
             for(const row of batch)if(active.get(row.file)===row){
               row.commandFailed=true;row.failedAt=now();
             }

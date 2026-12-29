@@ -57,6 +57,7 @@ const english = Object.freeze({
   '可复用':'Reusable',
   '已完成、无需重复写入的文件数':'Files already updated',
   '检测到暂停的部分更新。请完全退出 Steam，使用独立下载核对并补齐缺块。':'Partial Steam update paused. Exit Steam and use independent download to check and restore missing blocks.',
+  '核对时发现额外修复需求，请确认新的下载量和空间预留。':'Additional repairs are needed. Review the revised download and disk space estimates.',
   '正在检查本次补丁涉及的文件，复用已更新的数据块。':'Checking affected files and reusing updated blocks.',
   '检查期间游戏文件发生变化，请重新检测。':'Files changed during inspection. Scan again.',
   '文件可能为用户配置，已保留原文件。':'A possible user configuration file was left intact.',

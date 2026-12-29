@@ -58,10 +58,19 @@ function open(base,g,j,kind){
         const id=identity(st);
         if(!id || entries.size>=120000 && !entries.has(name))return;
         entries.set(name,[id,value]);dirty=true;
-        if(Date.now()-last>=30000)flush();
+        if(kind!=='installed' && Date.now()-last>=30000)flush();
       },
       flush
     };
   }catch{return;}
 }
-module.exports={open,clear};
+// A successful target may become the source of a later patch. Bind the
+// signed entry to the exact depot manifest, not the previous work folder.
+function installed(base,g,j,writing=false){
+  const hash=writing?j.targetHash:j.sourceHash;
+  const manifest=writing?j.d.target:j.d.old;
+  if(!base || !hash || !manifest)return;
+  return open(base,{root:g.root,work:'installed',build:manifest,target:manifest},
+    {d:{id:j.d.id,old:manifest,target:manifest},sourceHash:hash,targetHash:hash},'installed');
+}
+module.exports={open,clear,installed};
