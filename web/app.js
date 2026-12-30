@@ -89,6 +89,7 @@ const titles = {
   review: '等待确认更新',
   metadata: '核对内容清单',
   download: '正在下载增量数据',
+  locking: '准备写入',
   old: '检查原始文件',
   patch: '正在原地写入',
   verify: '正在验证新版本',
@@ -884,7 +885,7 @@ function paint(s) {
   text('network', sim ? '网络 · 演示' : tr(s.network?.label || '网络设置') + ' ⚙');
   $('failure').hidden =
     !!sim || (!['blocked', 'error', 'missing'].includes(p) && s.diagnostic?.code!=='ARK-5001') || s.diagnostic?.code === 'CANCELLED';
-  text('fault', s.diagnostic ? tr(s.diagnostic.stage) + ' · ' + s.diagnostic.code + (s.comparison?.depot?' · '+numberId(s.comparison.depot):'') : titles[p]);
+  text('fault', s.diagnostic ? tr(s.diagnostic.stage) + ' · ' + s.diagnostic.code + (s.writeFile?' · '+s.writeFile:'') + (s.comparison?.depot?' · '+numberId(s.comparison.depot):'') : titles[p]);
   $('demo').disabled = s.busy && !sim;
   text('demo', sim ? '退出演示' : '体验演示');
   $('quit').disabled = !!sim || s.busy;
@@ -978,7 +979,7 @@ function paint(s) {
     bind('alt', '取消下载', () => send('cancel'));
   } else if (s.busy) {
     bind('main', ['patch', 'verify', 'commit'].includes(p) ? '请保持程序运行' : '正在检查…', null);
-    bind('alt', ['old', 'metadata'].includes(p) ? '取消' : '', () => send('cancel'));
+    bind('alt', ['old', 'metadata', 'locking'].includes(p) ? '取消' : '', () => send('cancel'));
   } else {
     const code=s.diagnostic?.code;
     if(p==='error' && s.mode==='client' && code==='ARK-3304')

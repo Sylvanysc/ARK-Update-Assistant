@@ -5,6 +5,7 @@ const phases = {
   download: ['增量下载', 'Download'], old: ['原文件检查', 'Originals'], patch: ['原地写入', 'Write'],
   verify: ['文件校验', 'Verify'], finished: ['更新完成', 'Complete'], commit: ['提交记录', 'Commit'],
   review: ['等待确认更新', 'Awaiting confirmation'], auth: ['等待授权', 'Authorizing'],
+  locking: ['准备写入', 'Preparing to write'],
   metadata: ['核对清单', 'Checking manifests'], error: ['任务已停止', 'Stopped'],
   paused: ['下载已暂停', 'Paused'], offline: ['连接已断开', 'Disconnected'],
   idle: ['等待更新任务', 'Waiting for update'],

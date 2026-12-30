@@ -234,6 +234,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     delete s.reusedStage;
     delete s.reuseScan;
     delete s.failedFile;
+    delete s.writeFile;
     delete s.localSource;
     s.prep = {libraries:0,skipped:0};
     s.manifestCheck=s.comparison=null;
@@ -460,9 +461,34 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
     };
   }
-  async function update(remember, method) {
+  async function update(remember,method){
+    try{return await attempt(remember,method);}
+    catch(e){
+      // Only the client has a complete local plan without a new sign-in.
+      // Recover once through the normal journal path, never repeat an unacknowledged write.
+      if(!e.writerLost || s.mode!=='client' || s.phase!=='patch')throw e;
+      const previous=g,identity=E.identityOf(plan),budget=s.totals.needed;
+      try{
+        E.checkIdle(previous);
+        phase('patch','写入进程意外退出，正在核对本地缓存和恢复记录。');
+        await scan();
+        if(s.phase!=='ready' || !s.recovery || s.mode!=='client' ||
+           g.root!==previous.root || g.work!==previous.work || g.file!==previous.file ||
+           g.text!==previous.text || g.target!==previous.target || E.identityOf(plan)!==identity ||
+           s.totals.cache>s.totals.cached || !(s.totals.needed<=budget))throw e;
+        E.checkIdle(g);
+      }catch{
+        s.phase='patch';
+        throw e;
+      }
+      phase('patch','恢复记录匹配，正在使用本地数据继续写入。');
+      return attempt(false,'qr',true);
+    }
+  }
+  async function attempt(remember, method, localResume=false) {
     s.alert = '';
     const direct = s.mode==='online', viaSteam=s.mode==='client';
+    if(localResume)E.checkIdle(g);
     const idlePhase = direct ? 'online' : 'ready';
     s.steam = L.client();
     if (viaSteam) {
@@ -585,7 +611,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       if(reviewed)for(const j of plan.jobs)for(const f of j.plan.files){
         reviewed.set(f.filename,L.plainExact(L.confined(g.root,f.filename)));
       }
-      await waitForConfirmation();
+      if(!localResume)await waitForConfirmation();
       if(quick && !ctx.cancel){
         await gate();
         if(viaSteam)desktop.snapshot(g,plan);else E.checkIdle(g);
@@ -655,7 +681,15 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
           s.speed=rate(received,s.paused);
         };
         const windowChanged=n=>{s.downloadWindow=n;};
-        if(viaSteam){
+        if(localResume){
+          let checked=0;
+          for(const j of jobs)for(const op of j.downloads.values()){
+            if(++checked%32===0)await delay(0);
+            check(E.cached(g,j,op),'下载缓存损坏','ARK-4005');
+            progress(op.compressed,j.d,op.file,0);
+            await gate();
+          }
+        }else if(viaSteam){
           const reported=new Set();
           const messages={
             silent:'部分数据块未按时返回，正在自动重试。',
@@ -684,7 +718,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       }
       await gate();
       s.depot = null;
-      if(viaSteam){
+      if(viaSteam && !localResume){
         phase('metadata','下载已校验。正在正常退出 Steam 并复核安装记录…');
         desktop.snapshot(g,plan);
         await desktop.shutdown(g,gate);
@@ -698,7 +732,16 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       reuse.validate(g,jobs);
       if(s.recovery)await recovery.rebuild(g,jobs,gate);
       E.validateSource(g, jobs, s.recovery);
-      guard = await E.guardFiles(g, jobs);
+      phase('locking','正在启动写入进程并检查文件占用。');
+      guard = await E.guardFiles(g, jobs, {
+        retryMs:30000, gate, cancelled:()=>ctx.cancel,
+        recheck(){ E.checkIdle(g); reuse.validate(g,jobs); },
+        onRetry(e){
+          const msg=e.code==='ARK-4002'?'文件暂时被占用，正在自动重试。可关闭占用程序，无需重新下载。':'写入进程没有响应，正在重新启动。';
+          if(s.message!==msg)phase('locking',msg);
+        }
+      });
+      await gate();
       E.validateSource(g, jobs, s.recovery);
       if (!s.recovery) phase('old', '在写入之前核对原文件，可能需要几分钟。');
       const next = counter('old');
@@ -814,6 +857,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
     } catch (e) {
       const wasWrite = ['patch', 'verify', 'commit'].includes(s.phase);
       s.diagnostic = diagnostic(s.phase, e);
+      if(e.writeFile)s.writeFile=e.writeFile;
       if(e.code==='ARK-4001' && e.failedFile) s.failedFile=e.failedFile;
       if(e.comparison&&s.phase==='metadata')s.comparison=e.comparison;
       if (!wasWrite && (e.code === 'INSTALL_REDIRECT' || s.phase === 'scan' && /^ARK-/.test(s.diagnostic.code) && s.diagnostic.code === e.code)) {
@@ -892,7 +936,7 @@ function create(profile = require('./profile').profile(), locale = windowsLangua
       log(s.paused ? '暂停派发新下载，等待在途数据块完成。' : '继续下载。');
       return;
     }
-    if (key === 'cancel' && ['auth', 'metadata', 'download', 'old'].includes(s.phase) && ctx) {
+    if (key === 'cancel' && ['auth', 'metadata', 'download', 'old', 'locking'].includes(s.phase) && ctx) {
       ctx.cancel = true;
       ctx.cancelLogin?.();
       return;

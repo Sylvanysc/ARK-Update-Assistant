@@ -1191,3 +1191,77 @@ test('095 transient sharing violation during parallel collection and one lost bl
   assert(blocked);
   for(const sha of f.keys)assert.equal(f.attempts.get(sha),sha===lost?2:1);
 });
+
+test('096 a short lock after Steam shutdown retries without redownloading or asking again',async t=>{
+ const {root,s,sent,run}=fixture(t);
+ const file=path.join(root,main);
+ let fd;
+ try{
+  await run('scan');await run('start');
+  fd=fs.openSync(file,'r+');
+  const timer=setTimeout(()=>{fs.closeSync(fd);fd=undefined;},1400);
+  try{await run('confirm-skip');}finally{clearTimeout(timer);}
+  assert.equal(s.phase,'finished',s.message);
+  assert.equal(fs.readFileSync(file,'utf8'),'XYZ');assert.equal(sent.length,2);
+ }finally{if(fd!==undefined)fs.closeSync(fd);}
+});
+test('096 read-only target is named locally, original and manifest stay intact, retry offline',async t=>{
+ const {root,s,run,sent,file,text}=fixture(t),p=path.join(root,'dlc.bin');
+ fs.chmodSync(p,0o444);
+ try{
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.deepEqual(s.diagnostic,{stage:'准备写入',code:'ARK-4003'});
+  assert.equal(s.writeFile,'dlc.bin');
+  assert.equal(fs.readFileSync(file,'utf8'),text);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
+ }finally{fs.chmodSync(p,0o666);}
+ await run('scan');await run('start');if(s.phase==='review')await run('confirm-skip');
+ assert.equal(s.phase,'finished',s.message);assert.equal(sent.length,2);assert(!s.writeFile);
+});
+test('096 cancel while waiting for writer leaves every source untouched',async t=>{
+ const {root,s,run,action,file,text}=fixture(t);
+ await run('scan');await run('start');
+ const fd=fs.openSync(path.join(root,main),'r+');
+ try{
+  const finish=run('confirm-skip');
+  for(let i=0;i<250 && s.busy && s.phase!=='locking';i++)await new Promise(r=>setTimeout(r,10));
+  if(s.phase==='locking')action('cancel');
+  await finish;
+  assert.equal(s.diagnostic.code,'CANCELLED');assert.equal(fs.readFileSync(file,'utf8'),text);
+  assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'AAA');
+ }finally{fs.closeSync(fd);}
+});
+
+for(const failure of ['once','twice','steam','record','cache']){
+ test('096 worker exits after first depot: '+failure,async t=>{
+  const {root,s,run,file,text,sent,runtime,work}=fixture(t);
+  const host=require('../src/writer'),real=host.launch;
+  let child,interruptions=0;
+  t.mock.method(host,'launch',()=>child=real());
+  const write=E.writeJob;
+  t.mock.method(E,'writeJob',async(...args)=>{
+    await write(...args);
+    if(args[1].d.id!==2399831 || (interruptions && failure!=='twice'))return;
+    assert.equal(fs.readFileSync(path.join(root,main),'utf8'),'XYZ');
+    const exited=require('node:events').once(child,'close');
+    child.kill();await exited;interruptions++;
+    if(failure==='steam')runtime.steam=true;
+    if(failure==='record')fs.appendFileSync(file,' ');
+    if(failure==='cache')fs.unlinkSync(path.join(work,'2849450',L.sha('JKL')+'.chunk'));
+  });
+  await run('scan');await run('start');await run('confirm-skip');
+  assert.equal(sent.length,2);
+  if(failure==='once'){
+    assert.equal(interruptions,1);
+    assert.equal(s.phase,'finished',s.message);
+    assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'JKL');
+    assert.equal(L.parse(fs.readFileSync(file,'utf8')).build,'11');
+  }else{
+    assert.equal(s.phase,'error');assert.equal(interruptions,failure==='twice'?2:1);
+    assert.equal(fs.readFileSync(file,'utf8'),text+(failure==='record'?' ':''));
+    assert(fs.existsSync(path.join(work,'started.json')));
+    assert.equal(fs.readFileSync(path.join(root,'dlc.bin'),'utf8'),'BBB');
+    if(failure==='steam')assert(runtime.steam);
+  }
+ });
+}

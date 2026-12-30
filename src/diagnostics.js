@@ -7,6 +7,7 @@ const stages = {
   review: '更新前检查',
   metadata: '核对清单',
   download: '下载数据',
+  locking: '准备写入',
   old: '检查原始文件',
   patch: '原地写入',
   verify: '校验新版本',
@@ -30,7 +31,7 @@ const systemCodes = [
   'ENETUNREACH',
 ];
 function codeOf(e) {
-  if (/^ARK-(?:100[1-5]|110[1-9]|200[1-6]|300[1-6]|310[1-5]|320[1-7]|330[1-8]|400[12]|5001)$/.test(e?.code)) return e.code;
+  if (/^ARK-(?:100[1-5]|110[1-9]|200[1-6]|300[1-6]|310[1-5]|320[1-7]|330[1-8]|400[1-6]|5001)$/.test(e?.code)) return e.code;
   const text = String(e?.message || '');
   const http =
     e?.statusCode ??

@@ -2,9 +2,8 @@
 // Structural patches are disjoint from the in-place graph. Recover forward from
 // recorded file identities. Never use a path supplied by the recovery journal.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
-const { check, confined, plain, installPath, folder, atomic, system } = require('./local');
-const { guardPaths } = require('./guard');
+const { check, confined, plain, installPath, folder, atomic } = require('./local');
+const { guardPaths, moveBatch } = require('./guard');
 const conflict = '补丁路径已被占用、受保护或文件身份发生变化。已停止，请用 Steam 验证。';
 const invalid = '文件变更记录与本次补丁不匹配，请用 Steam 验证。';
 const key = f => f.size + ':' + f.sha_content;
@@ -194,7 +193,7 @@ async function stage(tx,g,cached,digest,step) {
   if (!tx) return;
   const pending = tx.entries.filter(e=>!e.from && locate(e) === e.slot);
   if (!pending.length) return;
-  const writer = await guardPaths(pending.map(e=>e.slot));
+  const writer = await guardPaths(pending.map(e=>e.slot),null,{retryMs:10000});
   try {
     for (const e of pending) {
       check(locate(e) === e.slot,conflict);
@@ -227,24 +226,6 @@ async function stage(tx,g,cached,digest,step) {
     }
   } finally { await writer.close(); }
 }
-// Windows File.Move fails if the destination exists. fs.rename would replace it.
-// Paths travel in JSON through stdin, never through command interpolation.
-function moveBatch(moves) {
-  if (!moves.length) return;
-  const ps=system(path.join('WindowsPowerShell','v1.0','powershell'));
-  const command = [
-    "$ErrorActionPreference='Stop'",
-    '$reader=[IO.StreamReader]::new([Console]::OpenStandardInput(),[Text.Encoding]::UTF8)',
-    '$moves=ConvertFrom-Json -InputObject ($reader.ReadToEnd())',
-    'foreach ($pair in $moves) { [IO.File]::Move($pair.source,$pair.destination) }',
-  ].join(';');
-  try {
-    execFileSync(ps,['-NoProfile','-NonInteractive','-Command',command],{
-      input:Buffer.from(JSON.stringify(moves)),cwd:path.dirname(ps),windowsHide:true,
-      stdio:['pipe','ignore','ignore'],timeout:120000,
-    });
-  } catch {throw Error(conflict);}
-}
 async function install(tx,g,digest,step,checkIdle) {
   if (!tx) return null;
   const {entries,dir}=tx;
@@ -265,11 +246,10 @@ async function install(tx,g,digest,step,checkIdle) {
         moves.push({source:e.slot,destination:e.to});
       step(0,e.j.d,e.r.to || e.r.from);
     }
-    if (moves.length) checkIdle(g);
-    moveBatch(moves);
+    await moveBatch(moves,()=>checkIdle(g));
   }
   const destinations=entries.map(e=>e.to || e.slot);
-  const guard=await guardPaths(destinations);
+  const guard=await guardPaths(destinations,null,{retryMs:10000,recheck:()=>checkIdle(g)});
   const verify=()=>{
     guard.check();
     for(const e of entries) check(locate(e) === (e.to || e.slot),conflict);

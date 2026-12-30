@@ -82,6 +82,7 @@ async function pack() {
       'terminal.html', 'terminal.js', 'terminal.css'].map((k) => [k, 'web/' + k]),
   );
   Object.assign(assets,require('./panel').compile());
+  assets['ARK-Writer.exe']=require('./writer').compile(true);
   fs.writeFileSync(
     'dist/sea.json',
     JSON.stringify({

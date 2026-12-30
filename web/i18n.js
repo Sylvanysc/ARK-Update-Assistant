@@ -3,6 +3,18 @@
 // Chinese source strings are the stable keys for both the UI and the update engine.
 // Keep the engine's original diagnostic text intact for classification and retries.
 const english = Object.freeze({
+  '写入进程意外退出，正在核对本地缓存和恢复记录。':'Writer stopped unexpectedly. Checking local cache and recovery records.',
+  '恢复记录匹配，正在使用本地数据继续写入。':'Recovery records match. Resuming with local data.',
+  '游戏盘空间不足，请释放空间后重新检测。':'Free space on the game drive and scan again.',
+  '准备写入':'Preparing to write',
+  '正在启动写入进程并检查文件占用。':'Starting the writer and checking file access.',
+  '文件暂时被占用，正在自动重试。可关闭占用程序，无需重新下载。':'A file is busy. Retrying automatically. Close any app using it. Verified downloads will be reused.',
+  '写入进程没有响应，正在重新启动。':'The writer did not respond. Restarting it.',
+  '无法独占更新文件。请关闭占用该文件的程序，再重新检测。已校验的下载会保留。':'Could not lock an update file. Close any app using it and scan again. Verified downloads are kept.',
+  '更新文件只读或没有写入权限。请检查所列文件的属性和修改权限后重新检测。':'A file is read-only or access was denied. Check file attributes and modify permissions, then scan again.',
+  '写入进程启动失败或未能及时响应。请检查系统拦截记录后重新检测。已校验的下载会保留。':'The writer failed to start or respond in time. Check system protection logs and scan again. Verified downloads are kept.',
+  '写入进程中断或磁盘操作超时。请检查磁盘状态，重新检测以恢复更新。':'The writer stopped or disk access timed out. Check your drive and scan again to resume.',
+  '更新文件已发生变化或文件位置异常。请重新检测。':'An update file or its location changed. Scan again.',
   'ARK更新助手':'ARK Update Assistant',
   '迷你模式':'Mini mode',
   '用浏览器打开 ↗':'Open in browser ↗',

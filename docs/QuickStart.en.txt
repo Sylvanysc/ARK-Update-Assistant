@@ -1,4 +1,10 @@
-ARK Update Assistant · Windows x64 · v0.9.5
+ARK Update Assistant · Windows x64 · v0.9.6
+
+Changes in v0.9.6
+
+The bundled writer no longer uses a PowerShell command to run the writing script. A silent startup times out after eight seconds and is retried once. Initial lock conflicts are retried for about 30 seconds. You can cancel the wait.
+If the writer stops unexpectedly during patching in Steam client mode, the assistant can resume once using the same plan, installation record and local data within the approved space budget. Keep Steam and the game closed. Preserve the cache if asked to scan again.
+ARK-4002 indicates a busy file. For ARK-4003 check the indicated file for read-only status and modify permission. ARK-4004 means the writer could not start or respond, ARK-4005 means writing stopped, and ARK-4006 indicates a file change. Run .\ARK-Update-Assistant.exe --check-writer from the program directory to test temporary files without signing in.
 
 Changes in v0.9.5
 

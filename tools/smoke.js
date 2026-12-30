@@ -130,6 +130,16 @@ async function test() {
       await exit;
     }
     assert.doesNotMatch(stderr, /DEP0005|poll response|start qr session response/i);
+    const check=require('node:child_process').execFileSync(exe,['--check-writer'],{
+      cwd:dir,windowsHide:true,env:{...process.env,LOCALAPPDATA:dir},encoding:'utf8',timeout:60000
+    });
+    assert.match(check,/Writer check OK/);
+    console.log(check.trim());
+    const home=path.join(dir,'ARK-Update-Assistant','Writer');
+    const [tag]=fs.readdirSync(home);
+    assert.match(tag,/^[a-f0-9]{24}$/);
+    const binary=fs.readFileSync(path.join(home,tag,'ARK-Writer.exe'));
+    assert.equal(require('node:crypto').hash('sha256',binary).slice(0,24),tag);
     console.log('Portable smoke test OK');
   } finally {
     clearTimeout(timer);

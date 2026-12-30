@@ -115,6 +115,16 @@ function command(line,state) {
   return key === 'r' ? 'reopen' : key === 's' ? 'status' : null;
 }
 async function start() {
+  if(process.argv.includes('--check-writer')){
+    try{
+      await require('./writer-check').checkWriter();
+      console.log('Writer check OK');
+    }catch(e){
+      console.error('Writer check failed',e.code||'ARK-4005');
+      process.exitCode=1;
+    }
+    return;
+  }
   const profile = require('./profile').profile();
   const c = create(profile,undefined,require('./metrics').counter(profile));
   const timer=setInterval(c.syncMetrics,2500);
